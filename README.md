@@ -8,6 +8,7 @@ The first extracted release intentionally preserves the `HomeHarbor.Tooling` nam
 
 - EFI A/B boot-state and one-shot/default slot helpers.
 - Signed OTA manifest canonicalization and release anti-rollback sequencing.
+- OTA bundle apply/commit orchestration, inactive-slot writes, and atomic ESP selector updates.
 - AVB partition naming, super-device mapping, and archive/path safety helpers.
 - C boot selector, AVB verifier, and initramfs dm-verity helper under `boot/`.
 - mkinitcpio install and runtime hooks under `os/mkinitcpio/`.

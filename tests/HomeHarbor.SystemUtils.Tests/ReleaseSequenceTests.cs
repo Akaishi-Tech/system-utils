@@ -51,6 +51,51 @@ public sealed class ReleaseSequenceTests
     }
 
     [TestMethod]
+    public void TrustedCurrentReleaseFloor_Uses_Maximum_Of_Verified_Root_And_Signed_Kernel()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var osRelease = Path.Combine(root, "os-release");
+            var cmdline = Path.Combine(root, "cmdline");
+            File.WriteAllText(osRelease, ReleaseSequence.OsReleaseKey + "=41\n");
+            File.WriteAllText(cmdline, "quiet " + ReleaseSequence.KernelArgument + "=42\n");
+
+            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: false);
+            Assert.AreEqual(41, anchors.Root);
+            Assert.AreEqual(42, anchors.Kernel);
+            Assert.AreEqual(42, anchors.Floor);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void TrustedCurrentReleaseFloor_Fails_Closed_Without_Both_Anchors()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var osRelease = Path.Combine(root, "os-release");
+            var cmdline = Path.Combine(root, "cmdline");
+            File.WriteAllText(osRelease, "NAME=HomeHarbor\n");
+            File.WriteAllText(cmdline, "quiet\n");
+
+            _ = Assert.ThrowsExactly<InvalidOperationException>(
+                () => OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: false));
+            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: true);
+            Assert.AreEqual(0, anchors.Root);
+            Assert.AreEqual(0, anchors.Kernel);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void Readers_Reject_Duplicate_Or_NonPositive_Anchors()
     {
         var root = CreateTempDirectory();
