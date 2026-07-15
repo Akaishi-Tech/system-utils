@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageId>Akaishi.Arch.SystemUtils</PackageId>
+    <Description>Reusable A/B boot, OTA verification, block-device safety, and Arch appliance utilities.</Description>
+    <RepositoryUrl>https://github.com/Akaishi-Tech/system-utils</RepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+  </ItemGroup>
+
+</Project>

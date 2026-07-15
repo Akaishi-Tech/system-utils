@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HomeHarbor.Tooling/HomeHarbor.Tooling.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HomeHarbor.SystemUtils.Tests/HomeHarbor.SystemUtils.Tests.csproj" />
+  </Folder>
+</Solution>
