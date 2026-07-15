@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using HomeHarbor.Tooling;
 
-namespace HomeHarbor.Tests;
+namespace HomeHarbor.SystemUtils.Tests;
 
 [TestClass]
 public sealed class OtaBootSelectorTests

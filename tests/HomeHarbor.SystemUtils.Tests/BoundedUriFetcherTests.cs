@@ -2,7 +2,7 @@ using System.Net;
 using System.Text;
 using HomeHarbor.Tooling;
 
-namespace HomeHarbor.Tests;
+namespace HomeHarbor.SystemUtils.Tests;
 
 [TestClass]
 public sealed class BoundedUriFetcherTests
