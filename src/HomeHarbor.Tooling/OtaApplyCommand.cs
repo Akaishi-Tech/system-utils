@@ -22,9 +22,14 @@ public static class OtaApplyCommand
     };
 
     public static Command CreateCommand(ICommandRunner runner)
+        => CreateCommand(runner, ArchAbProductProfile.HomeHarbor);
+
+    public static Command CreateCommand(ICommandRunner runner, ArchAbProductProfile profile)
     {
-        var options = OtaApplyOptions.CreateCommandOptions();
-        var command = new Command("ota-apply", "Apply a HomeHarbor OTA bundle.");
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        var options = OtaApplyOptions.CreateCommandOptions(profile);
+        var command = new Command("ota-apply", $"Apply a {profile.DisplayName} Arch A/B OTA bundle.");
         options.AddTo(command);
         command.SetAction(async (parseResult, cancellationToken) =>
             await RunAsync(OtaApplyOptions.FromParseResult(parseResult, options), runner, cancellationToken));
@@ -32,13 +37,23 @@ public static class OtaApplyCommand
     }
 
     public static async Task<int> RunAsync(string[] args, ICommandRunner runner, CancellationToken cancellationToken)
+        => await RunAsync(args, runner, ArchAbProductProfile.HomeHarbor, cancellationToken);
+
+    public static async Task<int> RunAsync(
+        string[] args,
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         if (args.Any(arg => arg is "-h" or "--help"))
         {
             Console.WriteLine("""
-                Usage: HomeHarbor.Agent ota-apply <homeharbor-*-ota-version.tar.gz> [options]
+                Usage: ota-apply <product-*-ota-version.tar.gz> [options]
 
                 Options:
+                  --product-profile PATH
                   --public-key PATH
                   --state-dir PATH
                   --work-dir PATH
@@ -68,7 +83,7 @@ public static class OtaApplyCommand
             return 0;
         }
 
-        return await RunAsync(OtaApplyOptions.Parse(args), runner, cancellationToken);
+        return await RunAsync(OtaApplyOptions.Parse(args, profile), runner, cancellationToken);
     }
 
     private static async Task<int> RunAsync(OtaApplyOptions options, ICommandRunner runner, CancellationToken cancellationToken)
@@ -86,19 +101,26 @@ public static class OtaApplyCommand
         var work = CreateWorkDirectory(options.WorkDirectory);
         var workRoot = Path.GetDirectoryName(work)
             ?? throw new InvalidOperationException("OTA work directory has no parent");
-        _ = (await runner.RunAsync(
-            "restorecon",
-            [workRoot, work],
-            cancellationToken: cancellationToken))
-            .EnsureSuccess("failed to label the bounded OTA work directories");
+        if (File.Exists("/sys/fs/selinux/enforce"))
+        {
+            _ = (await runner.RunAsync(
+                "restorecon",
+                [workRoot, work],
+                cancellationToken: cancellationToken))
+                .EnsureSuccess("failed to label the bounded OTA work directories");
+        }
         var createdMaps = new List<string>();
         var rootfsMounted = false;
         try
         {
-            var verifiedManifest = await ExtractManifestForVerificationAsync(options.Bundle, work, cancellationToken);
+            var verifiedManifest = await ExtractManifestForVerificationAsync(
+                options.Bundle,
+                work,
+                options.Profile,
+                cancellationToken);
             await VerifyManifestAsync(runner, verifiedManifest.Path, options, cancellationToken);
 
-            var bundleTop = await ExtractBundleAsync(options.Bundle, work, cancellationToken);
+            var bundleTop = await ExtractBundleAsync(options.Bundle, work, options.Profile, cancellationToken);
             if (!string.Equals(bundleTop, verifiedManifest.TopDirectory, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("OTA bundle top-level directory changed after manifest verification");
@@ -127,8 +149,9 @@ public static class OtaApplyCommand
             if (plan.Type == OtaType.KernelOnly)
             {
                 OtaEspBootAssetInstaller.ValidateKernelAssets(
+                    options.Profile,
                     options.Esp,
-                    Path.Combine(bundleRoot, "HomeHarborBoot.efi"),
+                    plan.BootloaderPath,
                     plan.BootloaderHash,
                     Path.Combine(bundleRoot, "BOOTX64.EFI"),
                     plan.FallbackBootHash,
@@ -201,8 +224,9 @@ public static class OtaApplyCommand
                     cancellationToken);
                 await OtaEspBootAssetInstaller.InstallKernelAssetsAsync(
                     runner,
+                    options.Profile,
                     options.Esp,
-                    Path.Combine(bundleRoot, "HomeHarborBoot.efi"),
+                    plan.BootloaderPath,
                     plan.BootloaderHash,
                     Path.Combine(bundleRoot, "BOOTX64.EFI"),
                     plan.FallbackBootHash,
@@ -215,9 +239,16 @@ public static class OtaApplyCommand
                 await FileWrites.AtomicWriteTextAsync(options.KernelChannelFile, plan.KernelChannel + Environment.NewLine, 0640, cancellationToken);
             }
 
-            await WriteBootEnvironmentAsync(plan.BootConfig, plan, cancellationToken);
-            await EfiBootVariables.SetOneShotAsync(runner, plan.TargetBootSlot, plan.TargetRootSlot, "normal", cancellationToken);
-            await WritePendingAsync(options.StateDir, plan, cancellationToken);
+            await WriteBootEnvironmentAsync(options.Profile, plan.BootConfig, plan, cancellationToken);
+            await StageBootSelectionAsync(
+                runner,
+                options.Profile,
+                options.Esp,
+                Path.Combine(options.StateDir, "pending.json"),
+                RenderPending(plan),
+                plan.TargetBootSlot,
+                plan.TargetRootSlot,
+                cancellationToken);
 
             Console.WriteLine($"OTA {plan.Version} staged in boot slot {plan.TargetBootSlot} with root slot {plan.TargetRootSlot}.");
             if (options.Reboot)
@@ -254,6 +285,7 @@ public static class OtaApplyCommand
             string workDirectory,
             CancellationToken ct)
         {
+            var profile = applyOptions.Profile;
             var version = RequiredManifestString(manifest, "version");
             var otaType = (ManifestString(manifest, "type") ?? "full-system") switch
             {
@@ -273,6 +305,7 @@ public static class OtaApplyCommand
             var trustedReleaseAnchors = TrustedCurrentReleaseAnchors(
                 applyOptions.CurrentOsRelease,
                 applyOptions.CurrentCmdline,
+                profile,
                 applyOptions.AllowSequenceBootstrap);
             var trustedReleaseFloor = trustedReleaseAnchors.Floor;
 
@@ -334,7 +367,7 @@ public static class OtaApplyCommand
                 throw new InvalidOperationException("kernel addons are only valid for kernel OTA manifests");
             }
 
-            var currentBootMode = KernelArg("homeharbor.boot_mode");
+            var currentBootMode = KernelArg(profile.KernelArgument("boot_mode"));
             if (!string.IsNullOrWhiteSpace(currentBootMode))
             {
                 RequireMatchingBootMode(bootMode, currentBootMode);
@@ -367,6 +400,7 @@ public static class OtaApplyCommand
             var actualVbmetaBSha = string.Empty;
             var actualBootSha = string.Empty;
             var actualBootloaderSha = string.Empty;
+            var bootloaderPath = string.Empty;
             var actualFallbackBootSha = string.Empty;
             var actualMokManagerSha = string.Empty;
             if (otaType == OtaType.FullSystem)
@@ -374,20 +408,22 @@ public static class OtaApplyCommand
                 actualVbmetaASha = ValidatePayloadHash(bundleRoot, "vbmeta_a.img", "vbmeta_a.img.sha256", manifest, "vbmetaAHash", "vbmeta_a.img");
                 actualVbmetaBSha = ValidatePayloadHash(bundleRoot, "vbmeta_b.img", "vbmeta_b.img.sha256", manifest, "vbmetaBHash", "vbmeta_b.img");
                 actualBootSha = ValidateOptionalPayloadHash(bundleRoot, "boot.efi", "boot.efi.sha256", manifest, "bootHash", "boot.efi");
-                actualBootloaderSha = ValidateOptionalPayloadHash(bundleRoot, "HomeHarborBoot.efi", "HomeHarborBoot.efi.sha256", manifest, "bootloaderHash", "HomeHarborBoot.efi");
+                (bootloaderPath, actualBootloaderSha) = FindOptionalUniqueBootloaderPayload(bundleRoot, manifest);
                 actualFallbackBootSha = ValidateOptionalPayloadHash(bundleRoot, "BOOTX64.EFI", "BOOTX64.EFI.sha256", manifest, "fallbackBootHash", "BOOTX64.EFI");
                 actualMokManagerSha = ValidateOptionalPayloadHash(bundleRoot, "mmx64.efi", "mmx64.efi.sha256", manifest, "mokManagerHash", "mmx64.efi");
             }
             else
             {
                 actualBootSha = ValidatePayloadHash(bundleRoot, "boot.efi", "boot.efi.sha256", manifest, "bootHash", "boot.efi");
-                actualBootloaderSha = ValidatePayloadHash(bundleRoot, "HomeHarborBoot.efi", "HomeHarborBoot.efi.sha256", manifest, "bootloaderHash", "HomeHarborBoot.efi");
+                (bootloaderPath, actualBootloaderSha) = FindUniqueBootloaderPayload(
+                    bundleRoot,
+                    RequiredManifestString(manifest, "bootloaderHash"));
                 actualFallbackBootSha = ValidateOptionalPayloadHash(bundleRoot, "BOOTX64.EFI", "BOOTX64.EFI.sha256", manifest, "fallbackBootHash", "BOOTX64.EFI");
                 actualMokManagerSha = ValidateOptionalPayloadHash(bundleRoot, "mmx64.efi", "mmx64.efi.sha256", manifest, "mokManagerHash", "mmx64.efi");
             }
 
-            var activeBootSlot = NormalizeSlot(ActiveBootSlot(applyOptions), "active HomeHarbor boot slot");
-            var activeRootSlot = NormalizeSlot(ActiveRootSlot(applyOptions), "active HomeHarbor root slot");
+            var activeBootSlot = NormalizeSlot(ActiveBootSlot(applyOptions), $"active {profile.DisplayName} boot slot");
+            var activeRootSlot = NormalizeSlot(ActiveRootSlot(applyOptions), $"active {profile.DisplayName} root slot");
             var targetBootSlot = otaType == OtaType.KernelOnly
                 ? OppositeSlot(activeBootSlot)
                 : activeBootSlot;
@@ -402,12 +438,12 @@ public static class OtaApplyCommand
                 targetRootSlot = OppositeSlot(activeRootSlot);
                 targetRootLower = SlotLower(targetRootSlot);
                 rootLogical = "root_" + targetRootLower;
-                rootMapName = "homeharbor-update-root-" + targetRootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+                rootMapName = profile.Id + "-update-root-" + targetRootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             }
             else
             {
-                rootLogical = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_ROOT_LOGICAL") ?? string.Empty;
-                rootDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST") ?? string.Empty;
+                rootLogical = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("ROOT_LOGICAL")) ?? string.Empty;
+                rootDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("ROOT_DESCRIPTOR_DIGEST")) ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(rootLogical) || string.IsNullOrWhiteSpace(rootDescriptorDigest))
                 {
                     throw new InvalidOperationException("kernel-only OTA could not read the active root boot environment");
@@ -418,18 +454,18 @@ public static class OtaApplyCommand
             var superDevice = applyOptions.SuperDevice;
             var modulesLogical = "modules_" + targetBootLower;
             var firmwareLogical = "firmware_" + targetBootLower;
-            var modulesMapName = "homeharbor-update-modules-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
-            var firmwareMapName = "homeharbor-update-firmware-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+            var modulesMapName = profile.Id + "-update-modules-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+            var firmwareMapName = profile.Id + "-update-firmware-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             var bootDevice = applyOptions.BootDevice ?? "/dev/disk/by-partlabel/boot_" + targetBootLower;
             var recoveryDevice = applyOptions.RecoveryDevice ?? "/dev/disk/by-partlabel/recovery_" + targetBootLower;
             var vbmetaPartition = "vbmeta_" + targetRootLower;
             var vbmetaDevice = applyOptions.VbmetaDevice ?? "/dev/disk/by-partlabel/" + vbmetaPartition;
             var targetRecoverySlot = otaType == OtaType.KernelOnly ? targetBootSlot : string.Empty;
             var bootConfig = BootEnvForSlot(applyOptions.StateDir, targetBootSlot);
-            var entryId = EntryIdForSlot(targetBootSlot);
-            var loaderEntry = Path.Combine(applyOptions.Esp, "EFI/HomeHarbor/boot_state.json");
+            var entryId = EntryIdForSlot(profile, targetBootSlot);
+            var loaderEntry = BootState.PathForEsp(applyOptions.Esp, profile);
             var kernelRelease = ManifestString(manifest, "kernelRelease")
-                ?? ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_KERNEL_RELEASE")
+                ?? ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("KERNEL_RELEASE"))
                 ?? "unknown";
             ValidateKernelRelease(kernelRelease);
 
@@ -449,8 +485,8 @@ public static class OtaApplyCommand
                 }
 
                 rootDescriptorDigest = await AvbDescriptorDigestAsync(commandRunner, targetVbmeta, AvbPartitionNames.DescriptorName(rootLogical), ct);
-                modulesDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_MODULES_DESCRIPTOR_DIGEST") ?? string.Empty;
-                firmwareDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_FIRMWARE_DESCRIPTOR_DIGEST") ?? string.Empty;
+                modulesDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("MODULES_DESCRIPTOR_DIGEST")) ?? string.Empty;
+                firmwareDescriptorDigest = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("FIRMWARE_DESCRIPTOR_DIGEST")) ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(modulesDescriptorDigest) || string.IsNullOrWhiteSpace(firmwareDescriptorDigest))
                 {
                     throw new InvalidOperationException("system OTA could not read active kernel descriptor digests");
@@ -458,8 +494,8 @@ public static class OtaApplyCommand
             }
             else
             {
-                vbmetaPartition = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_VBMETA_PARTITION") ?? vbmetaPartition;
-                vbmetaDigest = ActiveEnvValue(applyOptions, activeBootSlot, "HOMEHARBOR_VBMETA_DIGEST") ?? string.Empty;
+                vbmetaPartition = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("VBMETA_PARTITION")) ?? vbmetaPartition;
+                vbmetaDigest = ActiveEnvValue(applyOptions, activeBootSlot, profile.EnvironmentKey("VBMETA_DIGEST")) ?? string.Empty;
                 var activeRootVbmeta = Path.Combine(bundleRoot, "vbmeta_" + SlotLower(activeRootSlot) + ".img");
                 if (File.Exists(activeRootVbmeta))
                 {
@@ -491,6 +527,7 @@ public static class OtaApplyCommand
             }
 
             return new OtaApplyPlan(
+                ProductId: profile.Id,
                 Version: version,
                 ReleaseSequence: releaseSequence,
                 TrustedReleaseFloor: trustedReleaseFloor,
@@ -523,6 +560,7 @@ public static class OtaApplyCommand
                 VbmetaAHash: actualVbmetaASha,
                 VbmetaBHash: actualVbmetaBSha,
                 BootHash: actualBootSha,
+                BootloaderPath: bootloaderPath,
                 BootloaderHash: actualBootloaderSha,
                 FallbackBootHash: actualFallbackBootSha,
                 MokManagerHash: actualMokManagerSha,
@@ -548,7 +586,10 @@ public static class OtaApplyCommand
         {
             if (!string.IsNullOrWhiteSpace(applyOptions.TargetCrypttab))
             {
-                return ResolveTargetDataUnlockMode(applyOptions.TargetCrypttab, currentDataUnlockMode);
+                return ResolveTargetDataUnlockMode(
+                    applyOptions.TargetCrypttab,
+                    currentDataUnlockMode,
+                    applyOptions.Profile);
             }
 
             var mountDir = Path.Combine(workDirectory, "target-rootfs");
@@ -557,7 +598,8 @@ public static class OtaApplyCommand
             rootfsMounted = true;
             var mode = ResolveTargetDataUnlockMode(
                 Path.Combine(mountDir, "etc/crypttab"),
-                currentDataUnlockMode);
+                currentDataUnlockMode,
+                applyOptions.Profile);
             await RunRequiredAsync(runner, "umount", [mountDir], "failed to unmount target rootfs", ct);
             rootfsMounted = false;
             return mode;
@@ -605,14 +647,45 @@ public static class OtaApplyCommand
         await new OtaManifestVerifier(runner).VerifyAsync(manifestPath, options.PublicKey, cancellationToken);
     }
 
-    private static bool ValidBundleTop(string top)
-        => top.StartsWith("homeharbor-system-ota-", StringComparison.Ordinal) ||
-           top.StartsWith("homeharbor-kernel-ota-", StringComparison.Ordinal) ||
-           (top.StartsWith("homeharbor-kernel-", StringComparison.Ordinal) && top.Contains("-ota-", StringComparison.Ordinal));
+    internal static bool ValidBundleTop(string top, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        var systemPrefix = profile.Id + "-system-ota-";
+        if (top.StartsWith(systemPrefix, StringComparison.Ordinal))
+        {
+            return ValidBundleNameTail(top[systemPrefix.Length..]);
+        }
+
+        var legacyKernelPrefix = profile.Id + "-kernel-ota-";
+        if (top.StartsWith(legacyKernelPrefix, StringComparison.Ordinal))
+        {
+            return ValidBundleNameTail(top[legacyKernelPrefix.Length..]);
+        }
+
+        var kernelPrefix = profile.Id + "-kernel-";
+        if (!top.StartsWith(kernelPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var remainder = top[kernelPrefix.Length..];
+        var separator = remainder.IndexOf("-ota-", StringComparison.Ordinal);
+        return separator > 0 &&
+            separator == remainder.LastIndexOf("-ota-", StringComparison.Ordinal) &&
+            ValidBundleNameTail(remainder[..separator]) &&
+            ValidBundleNameTail(remainder[(separator + "-ota-".Length)..]);
+    }
+
+    private static bool ValidBundleNameTail(string value)
+        => value.Length is > 0 and <= 128 &&
+           char.IsAsciiLetterOrDigit(value[0]) &&
+           value.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '+' or '-');
 
     private static async Task<VerifiedBundleManifest> ExtractManifestForVerificationAsync(
         string bundle,
         string work,
+        ArchAbProductProfile profile,
         CancellationToken cancellationToken)
     {
         var destination = Path.Combine(work, "manifest-preflight");
@@ -661,9 +734,10 @@ public static class OtaApplyCommand
             }
 
             var top = TopLevelDirectory(entry.Name);
-            if (!ValidBundleTop(top))
+            if (!ValidBundleTop(top, profile))
             {
-                throw new InvalidOperationException("OTA bundle top-level directory must be homeharbor-system-ota-* or homeharbor-kernel-*-ota-*");
+                throw new InvalidOperationException(
+                    $"OTA bundle top-level directory does not match product {profile.Id}");
             }
 
             var path = CheckedDestinationPath(destination, entry.Name, destinationRoot);
@@ -679,7 +753,11 @@ public static class OtaApplyCommand
         throw new InvalidOperationException("OTA bundle does not contain manifest.json");
     }
 
-    private static async Task<string> ExtractBundleAsync(string bundle, string destination, CancellationToken cancellationToken)
+    private static async Task<string> ExtractBundleAsync(
+        string bundle,
+        string destination,
+        ArchAbProductProfile profile,
+        CancellationToken cancellationToken)
     {
         var destinationRoot = FullDirectoryRoot(destination);
         string? top = null;
@@ -706,9 +784,10 @@ public static class OtaApplyCommand
                 throw new InvalidOperationException("OTA bundle must contain exactly one top-level directory.");
             }
 
-            if (!ValidBundleTop(top))
+            if (!ValidBundleTop(top, profile))
             {
-                throw new InvalidOperationException("OTA bundle top-level directory must be homeharbor-system-ota-* or homeharbor-kernel-*-ota-*");
+                throw new InvalidOperationException(
+                    $"OTA bundle top-level directory does not match product {profile.Id}");
             }
 
             var normalizedName = entry.Name.TrimEnd('/');
@@ -961,6 +1040,81 @@ public static class OtaApplyCommand
             : ValidatePayloadHash(bundleRoot, fileName, shaFileName, manifest, manifestKey, label);
     }
 
+    private static (string Path, string Sha256) FindOptionalUniqueBootloaderPayload(
+        string bundleRoot,
+        JsonElement manifest)
+    {
+        var expected = ManifestString(manifest, "bootloaderHash");
+        return string.IsNullOrWhiteSpace(expected)
+            ? (string.Empty, string.Empty)
+            : FindUniqueBootloaderPayload(bundleRoot, expected);
+    }
+
+    internal static (string Path, string Sha256) FindUniqueBootloaderPayload(
+        string bundleRoot,
+        string expectedHash)
+    {
+        ValidateSha256Hex(expectedHash, "signed bootloaderHash");
+        expectedHash = expectedHash.ToLowerInvariant();
+        var root = RootPathGuard.RequireNoSymlinkComponents(
+            Path.GetFullPath(bundleRoot),
+            "OTA bundle root",
+            requireLeafDirectory: true);
+        var matches = new List<string>();
+        foreach (var candidate in Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly))
+        {
+            var path = RootPathGuard.RequireChildPath(candidate, root, "OTA boot selector payload");
+            var name = Path.GetFileName(path);
+            if (!name.EndsWith(".efi", StringComparison.OrdinalIgnoreCase) || IsExcludedSelectorPayload(name))
+            {
+                continue;
+            }
+
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LinkTarget is not null ||
+                (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            {
+                throw new InvalidOperationException("OTA boot selector candidate is not a regular non-link file: " + path);
+            }
+
+            if (string.Equals(Sha256File(path), expectedHash, StringComparison.Ordinal))
+            {
+                matches.Add(path);
+            }
+        }
+
+        if (matches.Count != 1)
+        {
+            throw new InvalidOperationException(
+                matches.Count == 0
+                    ? "OTA bundle does not contain an EFI boot selector matching signed bootloaderHash"
+                    : "OTA bundle contains multiple EFI boot selectors matching signed bootloaderHash");
+        }
+
+        var selected = matches[0];
+        var sidecar = selected + ".sha256";
+        var sidecarInfo = new FileInfo(sidecar);
+        if (!sidecarInfo.Exists || sidecarInfo.LinkTarget is not null ||
+            (sidecarInfo.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+        {
+            throw new InvalidOperationException(
+                "OTA boot selector hash sidecar is missing or is not a regular non-link file: " + sidecar);
+        }
+
+        var sidecarHash = FirstFileToken(sidecar) ?? string.Empty;
+        if (!string.Equals(sidecarHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("OTA boot selector hash sidecar does not match signed bootloaderHash");
+        }
+
+        return (selected, expectedHash);
+    }
+
+    private static bool IsExcludedSelectorPayload(string name)
+        => name.Equals("boot.efi", StringComparison.OrdinalIgnoreCase) ||
+           name.Equals("BOOTX64.EFI", StringComparison.OrdinalIgnoreCase) ||
+           name.Equals("mmx64.efi", StringComparison.OrdinalIgnoreCase);
+
     private static string Sha256File(string path)
     {
         using var input = File.OpenRead(path);
@@ -1042,7 +1196,8 @@ public static class OtaApplyCommand
 
     private static IReadOnlyList<OtaAddon> ReadActiveAddons(OtaApplyOptions options, string activeBootSlot)
     {
-        var list = ActiveEnvValue(options, activeBootSlot, "HOMEHARBOR_ADDONS");
+        var profile = options.Profile;
+        var list = ActiveEnvValue(options, activeBootSlot, profile.EnvironmentKey("ADDONS"));
         if (string.IsNullOrWhiteSpace(list))
         {
             return [];
@@ -1052,7 +1207,10 @@ public static class OtaApplyCommand
         foreach (var key in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             ValidateAddonKey(key);
-            var sha = ActiveEnvValue(options, activeBootSlot, "HOMEHARBOR_ADDON_" + AddonEnvSuffix(key) + "_SHA256") ?? string.Empty;
+            var sha = ActiveEnvValue(
+                options,
+                activeBootSlot,
+                profile.EnvironmentKey("ADDON_" + AddonEnvSuffix(key) + "_SHA256")) ?? string.Empty;
             ValidateSha256Hex(sha, "active kernel addon " + key + " sha256");
             result.Add(new OtaAddon(key, string.Empty, sha.ToLowerInvariant()));
         }
@@ -1196,13 +1354,14 @@ public static class OtaApplyCommand
 
     private static string ActiveBootSlot(OtaApplyOptions options)
     {
+        var profile = options.Profile;
         foreach (var slot in new[]
                  {
                      options.ActiveBootSlot,
-                     BootEnvValue(options.BootEnv, "HOMEHARBOR_BOOT_SLOT"),
-                     KernelArg("homeharbor.boot_slot"),
+                     BootEnvValue(options.BootEnv, profile.EnvironmentKey("BOOT_SLOT")),
+                     KernelArg(profile.KernelArgument("boot_slot")),
                      options.ActiveSlot,
-                     BootEnvValue(options.BootEnv, "HOMEHARBOR_SLOT")
+                     BootEnvValue(options.BootEnv, profile.EnvironmentKey("SLOT"))
                  })
         {
             if (!string.IsNullOrWhiteSpace(slot))
@@ -1211,17 +1370,19 @@ public static class OtaApplyCommand
             }
         }
 
-        throw new InvalidOperationException("cannot determine active HomeHarbor boot slot; pass --active-boot-slot for recovery use");
+        throw new InvalidOperationException(
+            $"cannot determine active {profile.DisplayName} boot slot; pass --active-boot-slot for recovery use");
     }
 
     private static string ActiveRootSlot(OtaApplyOptions options)
     {
+        var profile = options.Profile;
         foreach (var slot in new[]
                  {
                      options.ActiveRootSlot,
                      options.ActiveSlot,
-                     BootEnvValue(options.BootEnv, "HOMEHARBOR_SLOT"),
-                     KernelArg("homeharbor.slot")
+                     BootEnvValue(options.BootEnv, profile.EnvironmentKey("SLOT")),
+                     KernelArg(profile.KernelArgument("slot"))
                  })
         {
             if (!string.IsNullOrWhiteSpace(slot))
@@ -1230,7 +1391,8 @@ public static class OtaApplyCommand
             }
         }
 
-        throw new InvalidOperationException("cannot determine active HomeHarbor root slot; pass --active-root-slot for recovery use");
+        throw new InvalidOperationException(
+            $"cannot determine active {profile.DisplayName} root slot; pass --active-root-slot for recovery use");
     }
 
     private static string? ActiveEnvValue(OtaApplyOptions options, string activeBootSlot, string key)
@@ -1307,8 +1469,8 @@ public static class OtaApplyCommand
     private static string BootEnvForSlot(string stateDir, string slot)
         => Path.Combine(stateDir, "boot_" + SlotLower(slot) + ".env");
 
-    private static string EntryIdForSlot(string slot)
-        => "homeharbor_" + SlotLower(slot) + ".conf";
+    private static string EntryIdForSlot(ArchAbProductProfile profile, string slot)
+        => profile.Id + "_" + SlotLower(slot) + ".conf";
 
     private static void ValidateKernelRelease(string kernelRelease)
     {
@@ -1327,7 +1489,7 @@ public static class OtaApplyCommand
             return metadata;
         }
 
-        var crypttab = CrypttabDataUnlockMode(options.CurrentCrypttab);
+        var crypttab = CrypttabDataUnlockMode(options.CurrentCrypttab, options.Profile);
         return string.IsNullOrWhiteSpace(crypttab) ? "passphrase" : crypttab;
     }
 
@@ -1359,7 +1521,7 @@ public static class OtaApplyCommand
         }
     }
 
-    private static string? CrypttabDataUnlockMode(string path)
+    private static string? CrypttabDataUnlockMode(string path, ArchAbProductProfile profile)
     {
         if (!File.Exists(path))
         {
@@ -1376,11 +1538,22 @@ public static class OtaApplyCommand
             return null;
         }
 
-        return CrypttabDataUnlockMode(lines);
+        return CrypttabDataUnlockMode(lines, profile);
     }
 
     internal static string ResolveTargetDataUnlockMode(string targetCrypttab, string currentDataUnlockMode)
+        => ResolveTargetDataUnlockMode(
+            targetCrypttab,
+            currentDataUnlockMode,
+            ArchAbProductProfile.HomeHarbor);
+
+    internal static string ResolveTargetDataUnlockMode(
+        string targetCrypttab,
+        string currentDataUnlockMode,
+        ArchAbProductProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         if (!File.Exists(targetCrypttab))
         {
             throw new InvalidOperationException("target rootfs crypttab is missing: " + targetCrypttab);
@@ -1400,11 +1573,11 @@ public static class OtaApplyCommand
         if (activeLines.Length > 0)
         {
             var configuredMode = activeLines.Length == 1
-                ? CrypttabDataUnlockMode(activeLines)
+                ? CrypttabDataUnlockMode(activeLines, profile)
                 : null;
             return configuredMode
                 ?? throw new InvalidOperationException(
-                    "target rootfs crypttab must be empty or contain exactly one valid homeharbor-data entry: " + targetCrypttab);
+                    $"target rootfs crypttab must be empty or contain exactly one valid {profile.DataCrypttabName} entry: " + targetCrypttab);
         }
 
         if (currentDataUnlockMode is not ("passphrase" or "tpm2"))
@@ -1418,7 +1591,9 @@ public static class OtaApplyCommand
         return currentDataUnlockMode;
     }
 
-    private static string? CrypttabDataUnlockMode(IEnumerable<string> lines)
+    private static string? CrypttabDataUnlockMode(
+        IEnumerable<string> lines,
+        ArchAbProductProfile profile)
     {
         foreach (var rawLine in lines)
         {
@@ -1429,7 +1604,7 @@ public static class OtaApplyCommand
             }
 
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 3 || parts[0] != "homeharbor-data")
+            if (parts.Length < 3 || parts[0] != profile.DataCrypttabName)
             {
                 continue;
             }
@@ -1499,6 +1674,7 @@ public static class OtaApplyCommand
         _ = builder.AppendLine("vbmetaAHash=" + plan.VbmetaAHash);
         _ = builder.AppendLine("vbmetaBHash=" + plan.VbmetaBHash);
         _ = builder.AppendLine("bootHash=" + plan.BootHash);
+        _ = builder.AppendLine("bootloaderPath=" + plan.BootloaderPath);
         _ = builder.AppendLine("bootloaderHash=" + plan.BootloaderHash);
         _ = builder.AppendLine("fallbackBootHash=" + plan.FallbackBootHash);
         _ = builder.AppendLine("mokManagerHash=" + plan.MokManagerHash);
@@ -1512,39 +1688,227 @@ public static class OtaApplyCommand
         Console.Write(builder.ToString());
     }
 
-    private static async Task WriteBootEnvironmentAsync(string path, OtaApplyPlan plan, CancellationToken cancellationToken)
+    private static async Task WriteBootEnvironmentAsync(
+        ArchAbProductProfile profile,
+        string path,
+        OtaApplyPlan plan,
+        CancellationToken cancellationToken)
     {
+        profile = profile.Validate();
         var builder = new StringBuilder();
-        _ = builder.AppendLine("HOMEHARBOR_BOOT_SLOT=" + plan.TargetBootSlot);
-        _ = builder.AppendLine("HOMEHARBOR_SLOT=" + plan.TargetRootSlot);
-        _ = builder.AppendLine("HOMEHARBOR_ROOT_LOGICAL=" + plan.RootLogical);
-        _ = builder.AppendLine("HOMEHARBOR_KERNEL_RELEASE=" + plan.KernelRelease);
-        _ = builder.AppendLine("HOMEHARBOR_MODULES_LOGICAL=" + plan.ModulesLogical);
-        _ = builder.AppendLine("HOMEHARBOR_FIRMWARE_LOGICAL=" + plan.FirmwareLogical);
-        _ = builder.AppendLine("HOMEHARBOR_VBMETA_PARTITION=" + plan.VbmetaPartition);
-        _ = builder.AppendLine("HOMEHARBOR_VBMETA_DIGEST=" + plan.VbmetaDigest);
-        _ = builder.AppendLine("HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST=" + plan.RootDescriptorDigest);
-        _ = builder.AppendLine("HOMEHARBOR_MODULES_DESCRIPTOR_DIGEST=" + plan.ModulesDescriptorDigest);
-        _ = builder.AppendLine("HOMEHARBOR_FIRMWARE_DESCRIPTOR_DIGEST=" + plan.FirmwareDescriptorDigest);
-        _ = builder.AppendLine("HOMEHARBOR_VERSION=" + plan.Version);
-        _ = builder.AppendLine(ReleaseSequence.OsReleaseKey + "=" + plan.ReleaseSequence.ToString(CultureInfo.InvariantCulture));
+        _ = builder.AppendLine(profile.EnvironmentKey("BOOT_SLOT") + "=" + plan.TargetBootSlot);
+        _ = builder.AppendLine(profile.EnvironmentKey("SLOT") + "=" + plan.TargetRootSlot);
+        _ = builder.AppendLine(profile.EnvironmentKey("ROOT_LOGICAL") + "=" + plan.RootLogical);
+        _ = builder.AppendLine(profile.EnvironmentKey("KERNEL_RELEASE") + "=" + plan.KernelRelease);
+        _ = builder.AppendLine(profile.EnvironmentKey("MODULES_LOGICAL") + "=" + plan.ModulesLogical);
+        _ = builder.AppendLine(profile.EnvironmentKey("FIRMWARE_LOGICAL") + "=" + plan.FirmwareLogical);
+        _ = builder.AppendLine(profile.EnvironmentKey("VBMETA_PARTITION") + "=" + plan.VbmetaPartition);
+        _ = builder.AppendLine(profile.EnvironmentKey("VBMETA_DIGEST") + "=" + plan.VbmetaDigest);
+        _ = builder.AppendLine(profile.EnvironmentKey("ROOT_DESCRIPTOR_DIGEST") + "=" + plan.RootDescriptorDigest);
+        _ = builder.AppendLine(profile.EnvironmentKey("MODULES_DESCRIPTOR_DIGEST") + "=" + plan.ModulesDescriptorDigest);
+        _ = builder.AppendLine(profile.EnvironmentKey("FIRMWARE_DESCRIPTOR_DIGEST") + "=" + plan.FirmwareDescriptorDigest);
+        _ = builder.AppendLine(profile.EnvironmentKey("VERSION") + "=" + plan.Version);
+        _ = builder.AppendLine(profile.EnvironmentKey("RELEASE_SEQUENCE") + "=" + plan.ReleaseSequence.ToString(CultureInfo.InvariantCulture));
         var addonList = AddonList(plan.TargetAddons);
         if (!string.IsNullOrWhiteSpace(addonList))
         {
-            _ = builder.AppendLine("HOMEHARBOR_ADDONS=" + addonList);
+            _ = builder.AppendLine(profile.EnvironmentKey("ADDONS") + "=" + addonList);
             foreach (var addon in plan.TargetAddons)
             {
-                _ = builder.AppendLine("HOMEHARBOR_ADDON_" + AddonEnvSuffix(addon.Key) + "_SHA256=" + addon.Sha256);
+                _ = builder.AppendLine(
+                    profile.EnvironmentKey("ADDON_" + AddonEnvSuffix(addon.Key) + "_SHA256") + "=" + addon.Sha256);
             }
         }
 
         await FileWrites.AtomicWriteTextAsync(path, builder.ToString(), 0644, cancellationToken);
     }
 
-    private static async Task WritePendingAsync(string stateDir, OtaApplyPlan plan, CancellationToken cancellationToken)
+    internal static async Task StageBootSelectionAsync(
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        string esp,
+        string pendingPath,
+        string pendingJson,
+        string targetBootSlot,
+        string targetRootSlot,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        if (string.IsNullOrWhiteSpace(pendingJson))
+        {
+            throw new ArgumentException("pending OTA metadata must not be empty", nameof(pendingJson));
+        }
+
+        var fullEsp = Path.GetFullPath(esp);
+        var fullPendingPath = Path.GetFullPath(pendingPath);
+        var stateDirectory = Path.GetDirectoryName(fullPendingPath)
+            ?? throw new InvalidOperationException("pending OTA metadata has no state directory");
+        if (File.Exists(fullPendingPath))
+        {
+            throw new InvalidOperationException(
+                "an OTA is already pending; commit or recover it before staging another update");
+        }
+
+        // A stale EFI one-shot is the only selector input that can override the
+        // durable default today. Disarm it before replacing any commit metadata.
+        // BootState.Next* is also cleared so a future selector cannot revive a
+        // stale target after the matching pending record has gone away.
+        await EfiBootVariables.ClearOneShotAsync(runner, profile, cancellationToken);
+        var previousBootState = BootState.Read(fullEsp, profile);
+        if (HasOneShot(previousBootState))
+        {
+            BootState.ClearNext(fullEsp, profile);
+            await SyncPathAsync(
+                runner,
+                fullEsp,
+                "failed to persist clearing stale ESP boot state",
+                cancellationToken);
+        }
+
+        var pendingWritten = false;
+        try
+        {
+            await FileWrites.AtomicWriteTextAsync(
+                fullPendingPath,
+                pendingJson,
+                0640,
+                cancellationToken);
+            pendingWritten = true;
+            await SyncPathAsync(
+                runner,
+                stateDirectory,
+                "failed to persist pending OTA metadata before boot selection",
+                cancellationToken);
+        }
+        catch (Exception pendingFailure)
+        {
+            if (pendingWritten)
+            {
+                try
+                {
+                    File.Delete(fullPendingPath);
+                    await SyncPathAsync(
+                        runner,
+                        stateDirectory,
+                        "failed to persist pending OTA metadata rollback",
+                        CancellationToken.None);
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new InvalidOperationException(
+                        "pending OTA metadata failed before boot selection and could not be rolled back",
+                        new AggregateException(pendingFailure, rollbackFailure));
+                }
+            }
+
+            throw;
+        }
+
+        try
+        {
+            BootState.SetOneShot(fullEsp, profile, targetBootSlot, targetRootSlot, "normal");
+            await SyncPathAsync(
+                runner,
+                fullEsp,
+                "failed to persist ESP one-shot boot state before EFI activation",
+                cancellationToken);
+        }
+        catch (Exception bootStateFailure)
+        {
+            // AtomicWrite either leaves the old file or installs the complete new
+            // file. Only remove pending metadata when a readable state proves that
+            // no matching target was installed. If the result is uncertain, retain
+            // pending so even an unexpectedly durable target remains committable.
+            if (BootStateTargets(fullEsp, profile, targetBootSlot, targetRootSlot) is false)
+            {
+                try
+                {
+                    File.Delete(fullPendingPath);
+                    await SyncPathAsync(
+                        runner,
+                        stateDirectory,
+                        "failed to persist pending OTA metadata rollback",
+                        CancellationToken.None);
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new InvalidOperationException(
+                        "ESP boot-state staging failed and pending metadata could not be rolled back",
+                        new AggregateException(bootStateFailure, rollbackFailure));
+                }
+
+                throw;
+            }
+
+            throw new InvalidOperationException(
+                "ESP boot-state staging failed after selecting the target; retained matching pending state for safe recovery",
+                bootStateFailure);
+        }
+
+        try
+        {
+            // EFI is deliberately last: it is the only one-shot input consumed by
+            // the current selector. A failed efivar command may have taken effect,
+            // so never clear or roll back the already durable matching state here.
+            await EfiBootVariables.SetOneShotAsync(
+                runner,
+                profile,
+                targetBootSlot,
+                targetRootSlot,
+                "normal",
+                cancellationToken);
+        }
+        catch (Exception bootNextFailure)
+        {
+            throw new InvalidOperationException(
+                "EFI boot-next activation failed; retained staged state for safe recovery",
+                bootNextFailure);
+        }
+    }
+
+    private static bool HasOneShot(HomeHarborBootState state)
+        => state.NextSlot is not null || state.NextRootSlot is not null || state.NextMode is not null;
+
+    private static bool? BootStateTargets(
+        string esp,
+        ArchAbProductProfile profile,
+        string targetBootSlot,
+        string targetRootSlot)
+    {
+        try
+        {
+            var state = BootState.Read(esp, profile);
+            return string.Equals(state.NextSlot, targetBootSlot, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(state.NextRootSlot, targetRootSlot, StringComparison.OrdinalIgnoreCase) &&
+                state.NextMode is null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static async Task SyncPathAsync(
+        ICommandRunner runner,
+        string path,
+        string failureMessage,
+        CancellationToken cancellationToken)
+    {
+        var result = await runner.RunAsync(
+            "sync",
+            ["-f", path],
+            new CommandRunOptions(Timeout: TimeSpan.FromSeconds(15)),
+            cancellationToken);
+        _ = result.EnsureSuccess(failureMessage);
+    }
+
+    private static string RenderPending(OtaApplyPlan plan)
     {
         var pending = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
+            ["productId"] = plan.ProductId,
             ["bootMode"] = plan.BootMode,
             ["bootConfig"] = plan.BootConfig,
             ["bootHash"] = plan.BootHash,
@@ -1588,7 +1952,7 @@ public static class OtaApplyCommand
             }).ToArray();
         }
 
-        await FileWrites.AtomicWriteTextAsync(Path.Combine(stateDir, "pending.json"), JsonSerializer.Serialize(pending, JsonOptions), 0640, cancellationToken);
+        return JsonSerializer.Serialize(pending, JsonOptions);
     }
 
     private static async Task WriteRawPartitionImageAsync(
@@ -1697,9 +2061,22 @@ public static class OtaApplyCommand
         string osReleasePath,
         string cmdlinePath,
         bool allowSequenceBootstrap)
+        => TrustedCurrentReleaseAnchors(
+            osReleasePath,
+            cmdlinePath,
+            ArchAbProductProfile.HomeHarbor,
+            allowSequenceBootstrap);
+
+    internal static TrustedReleaseAnchors TrustedCurrentReleaseAnchors(
+        string osReleasePath,
+        string cmdlinePath,
+        ArchAbProductProfile profile,
+        bool allowSequenceBootstrap)
     {
-        var rootSequence = ReleaseSequence.ReadOptionalOsRelease(osReleasePath);
-        var kernelSequence = ReleaseSequence.ReadOptionalKernelCommandLine(cmdlinePath);
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        var rootSequence = ReleaseSequence.ReadOptionalOsRelease(osReleasePath, profile);
+        var kernelSequence = ReleaseSequence.ReadOptionalKernelCommandLine(cmdlinePath, profile);
         if (!allowSequenceBootstrap && (rootSequence is null || kernelSequence is null))
         {
             throw new InvalidOperationException(
@@ -1761,6 +2138,7 @@ public static class OtaApplyCommand
     }
 
     private sealed record OtaApplyOptions(
+        ArchAbProductProfile Profile,
         string Bundle,
         string PublicKey,
         string StateDir,
@@ -1789,8 +2167,11 @@ public static class OtaApplyCommand
         string? VerifyScript)
     {
         public static OtaApplyOptions Parse(string[] args)
+            => Parse(args, ArchAbProductProfile.HomeHarbor);
+
+        public static OtaApplyOptions Parse(string[] args, ArchAbProductProfile profile)
         {
-            var commandOptions = CreateCommandOptions();
+            var commandOptions = CreateCommandOptions(profile);
             var command = new Command("ota-apply");
             commandOptions.AddTo(command);
             var parseResult = command.Parse(args);
@@ -1800,24 +2181,32 @@ public static class OtaApplyCommand
         }
 
         public static CommandOptions CreateCommandOptions()
-            => new(
-                new Argument<string>("bundle") { Description = "HomeHarbor OTA bundle." },
-                StringOption("--public-key", "/etc/homeharbor/release.pub.pem", "Release public key."),
-                StringOption("--state-dir", "/var/lib/homeharbor/ota", "OTA state directory."),
-                StringOption("--work-dir", "/homeharbor-data/.homeharbor-ota-work", "Root-owned OTA extraction work directory."),
+            => CreateCommandOptions(ArchAbProductProfile.HomeHarbor);
+
+        public static CommandOptions CreateCommandOptions(ArchAbProductProfile profile)
+        {
+            ArgumentNullException.ThrowIfNull(profile);
+            profile = profile.Validate();
+            return new(
+                profile,
+                NullableStringOption("--product-profile", "Arch A/B product profile JSON."),
+                new Argument<string>("bundle") { Description = "Arch A/B OTA bundle." },
+                StringOption("--public-key", DefaultPublicKey(profile), "Release public key."),
+                StringOption("--state-dir", DefaultStateDirectory(profile), "OTA state directory."),
+                StringOption("--work-dir", DefaultWorkDirectory(profile), "Root-owned OTA extraction work directory."),
                 NullableStringOption("--channel-file", "OTA channel file."),
                 NullableStringOption("--channel", "Expected OTA release channel."),
                 NullableStringOption("--kernel-channel-file", "Kernel channel file."),
                 NullableStringOption("--kernel-channel", "Expected kernel channel."),
                 StringOption("--esp", "/efi", "EFI system partition mount path."),
-                StringOption("--boot-env", "/run/homeharbor-boot/boot.env", "Current boot environment file."),
+                StringOption("--boot-env", DefaultBootEnvironment(profile), "Current boot environment file."),
                 StringOption("--current-os-release", "/usr/lib/os-release", "Verified current rootfs os-release path."),
                 StringOption("--current-cmdline", "/proc/cmdline", "Signed current kernel command line path."),
                 new Option<bool>("--allow-sequence-bootstrap") { Description = "Allow a controlled transition from a legacy image missing releaseSequence anchors." },
                 new Option<bool>("--dry-run") { Description = "Print the OTA plan without applying it." },
                 new Option<bool>("--reboot") { Description = "Reboot after applying the OTA." },
                 new Option<bool>("--no-reboot") { Description = "Do not reboot after applying the OTA." },
-                StringOption("--data-unlock-metadata", "/var/lib/homeharbor/security/data-unlock.json", "Data unlock metadata path."),
+                StringOption("--data-unlock-metadata", DefaultDataUnlockMetadata(profile), "Data unlock metadata path."),
                 StringOption("--current-crypttab", "/etc/crypttab", "Current crypttab path."),
                 NullableStringOption("--target-crypttab", "Target crypttab path."),
                 NullableStringOption("--active-slot", "Override active slot."),
@@ -1828,31 +2217,77 @@ public static class OtaApplyCommand
                 NullableStringOption("--recovery-device", "Recovery partition device path."),
                 NullableStringOption("--vbmeta-device", "VBMeta partition device path."),
                 NullableStringOption("--verify-script", "Manifest verification helper script."));
+        }
+
+        /* Legacy HomeHarbor defaults are intentionally retained by the parameterless
+         * entry points. Profile-aware callers derive all product-owned paths here. */
+        private static string DefaultPublicKey(ArchAbProductProfile profile)
+            => Path.Combine("/etc", profile.Id, "release.pub.pem");
+
+        private static string DefaultStateDirectory(ArchAbProductProfile profile)
+            => Path.Combine("/var/lib", profile.Id, "ota");
+
+        private static string DefaultWorkDirectory(ArchAbProductProfile profile)
+            => profile.Id == ArchAbProductProfile.HomeHarbor.Id
+                ? "/homeharbor-data/.homeharbor-ota-work"
+                : Path.Combine(DefaultStateDirectory(profile), "work");
+
+        private static string DefaultBootEnvironment(ArchAbProductProfile profile)
+            => Path.Combine("/run", profile.Id + "-boot", "boot.env");
+
+        private static string DefaultDataUnlockMetadata(ArchAbProductProfile profile)
+            => Path.Combine("/var/lib", profile.Id, "security", "data-unlock.json");
+
+        private static bool WasSpecified(ParseResult parseResult, string optionName)
+            => parseResult.Tokens.Any(token => string.Equals(token.Value, optionName, StringComparison.Ordinal));
+
+        private static string ProfileDefault(
+            ParseResult parseResult,
+            Option<string> option,
+            string optionName,
+            Func<string> defaultValue)
+            => WasSpecified(parseResult, optionName)
+                ? parseResult.GetValue(option)!
+                : defaultValue();
 
         public static OtaApplyOptions FromParseResult(ParseResult parseResult, CommandOptions options)
         {
-            var stateDir = parseResult.GetValue(options.StateDir)!;
+            var profilePath = parseResult.GetValue(options.ProductProfile);
+            var profile = string.IsNullOrWhiteSpace(profilePath)
+                ? options.DefaultProfile
+                : ArchAbProductProfile.Load(profilePath);
+            profile = profile.Validate();
+            var stateDir = ProfileDefault(
+                parseResult,
+                options.StateDir,
+                "--state-dir",
+                () => DefaultStateDirectory(profile));
             var channelFile = parseResult.GetValue(options.ChannelFile);
             var kernelChannelFile = parseResult.GetValue(options.KernelChannelFile);
             channelFile ??= Path.Combine(stateDir, "channel");
             kernelChannelFile ??= Path.Combine(stateDir, "kernel-channel");
             return new OtaApplyOptions(
+                profile,
                 parseResult.GetValue(options.Bundle)!,
-                parseResult.GetValue(options.PublicKey)!,
+                ProfileDefault(parseResult, options.PublicKey, "--public-key", () => DefaultPublicKey(profile)),
                 stateDir,
-                parseResult.GetValue(options.WorkDirectory)!,
+                ProfileDefault(parseResult, options.WorkDirectory, "--work-dir", () => DefaultWorkDirectory(profile)),
                 channelFile,
                 parseResult.GetValue(options.Channel),
                 kernelChannelFile,
                 parseResult.GetValue(options.KernelChannel),
                 parseResult.GetValue(options.Esp)!,
-                parseResult.GetValue(options.BootEnv)!,
+                ProfileDefault(parseResult, options.BootEnv, "--boot-env", () => DefaultBootEnvironment(profile)),
                 parseResult.GetValue(options.CurrentOsRelease)!,
                 parseResult.GetValue(options.CurrentCmdline)!,
                 parseResult.GetValue(options.AllowSequenceBootstrap),
                 parseResult.GetValue(options.DryRun),
                 RebootValue(parseResult, options),
-                parseResult.GetValue(options.DataUnlockMetadata)!,
+                ProfileDefault(
+                    parseResult,
+                    options.DataUnlockMetadata,
+                    "--data-unlock-metadata",
+                    () => DefaultDataUnlockMetadata(profile)),
                 parseResult.GetValue(options.CurrentCrypttab)!,
                 parseResult.GetValue(options.TargetCrypttab),
                 parseResult.GetValue(options.ActiveSlot),
@@ -1890,6 +2325,8 @@ public static class OtaApplyCommand
             => new(name) { Description = description };
 
         public sealed record CommandOptions(
+            ArchAbProductProfile DefaultProfile,
+            Option<string?> ProductProfile,
             Argument<string> Bundle,
             Option<string> PublicKey,
             Option<string> StateDir,
@@ -1921,6 +2358,7 @@ public static class OtaApplyCommand
             public void AddTo(Command command)
             {
                 command.Arguments.Add(Bundle);
+                command.Options.Add(ProductProfile);
                 command.Options.Add(PublicKey);
                 command.Options.Add(StateDir);
                 command.Options.Add(WorkDirectory);
@@ -1960,6 +2398,7 @@ public static class OtaApplyCommand
     private sealed record OtaAddon(string Key, string File, string Sha256);
 
     private sealed record OtaApplyPlan(
+        string ProductId,
         string Version,
         long ReleaseSequence,
         long TrustedReleaseFloor,
@@ -1992,6 +2431,7 @@ public static class OtaApplyCommand
         string VbmetaAHash,
         string VbmetaBHash,
         string BootHash,
+        string BootloaderPath,
         string BootloaderHash,
         string FallbackBootHash,
         string MokManagerHash,

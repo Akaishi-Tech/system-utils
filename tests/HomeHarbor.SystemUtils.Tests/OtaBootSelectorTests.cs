@@ -33,7 +33,7 @@ public sealed class OtaBootSelectorTests
     }
 
     [TestMethod]
-    public void Kernel_Esp_Install_Precedes_BootNext_And_Pending_State()
+    public void Kernel_Esp_Install_Precedes_Durable_State_And_BootNext_Is_Armed_Last()
     {
         var source = File.ReadAllText(Path.Combine(
             RepositoryRoot(),
@@ -41,12 +41,41 @@ public sealed class OtaBootSelectorTests
             "HomeHarbor.Tooling",
             "OtaApplyCommand.cs"));
         var install = source.IndexOf("InstallKernelAssetsAsync", StringComparison.Ordinal);
-        var bootNext = source.IndexOf("EfiBootVariables.SetOneShotAsync", StringComparison.Ordinal);
-        var pending = source.IndexOf("WritePendingAsync(options.StateDir", StringComparison.Ordinal);
+        var stageCall = source.IndexOf("await StageBootSelectionAsync(", install, StringComparison.Ordinal);
+        var stageMethod = source.IndexOf("internal static async Task StageBootSelectionAsync(", StringComparison.Ordinal);
+        var clearBootNext = source.IndexOf("EfiBootVariables.ClearOneShotAsync", stageMethod, StringComparison.Ordinal);
+        var pending = source.IndexOf("FileWrites.AtomicWriteTextAsync", clearBootNext, StringComparison.Ordinal);
+        var pendingSync = source.IndexOf("failed to persist pending OTA metadata before boot selection", pending, StringComparison.Ordinal);
+        var state = source.IndexOf("BootState.SetOneShot", pendingSync, StringComparison.Ordinal);
+        var stateSync = source.IndexOf("failed to persist ESP one-shot boot state before EFI activation", state, StringComparison.Ordinal);
+        var bootNext = source.IndexOf("EfiBootVariables.SetOneShotAsync", stateSync, StringComparison.Ordinal);
 
         Assert.IsGreaterThanOrEqualTo(0, install);
-        Assert.IsGreaterThan(install, bootNext);
-        Assert.IsGreaterThan(install, pending);
+        Assert.IsGreaterThan(install, stageCall);
+        Assert.IsGreaterThanOrEqualTo(0, stageMethod);
+        Assert.IsGreaterThan(stageMethod, clearBootNext);
+        Assert.IsGreaterThan(clearBootNext, pending);
+        Assert.IsGreaterThan(pending, pendingSync);
+        Assert.IsGreaterThan(pendingSync, state);
+        Assert.IsGreaterThan(state, stateSync);
+        Assert.IsGreaterThan(stateSync, bootNext);
+    }
+
+    [TestMethod]
+    public void Selector_Ignores_Durable_Next_State_And_Only_Efi_BootNext_Overrides_Defaults()
+    {
+        var bootloader = Path.Combine(RepositoryRoot(), "boot", "bootloader");
+        var bootStateSource = File.ReadAllText(Path.Combine(bootloader, "boot_state.c"));
+        var selectorSource = File.ReadAllText(Path.Combine(bootloader, "HomeHarborBoot.c"));
+        var readState = selectorSource.IndexOf("read_boot_state", StringComparison.Ordinal);
+        var readBootNext = selectorSource.IndexOf("read_efi_boot_next", StringComparison.Ordinal);
+
+        Assert.Contains("\"defaultSlot\"", bootStateSource);
+        Assert.Contains("\"defaultRootSlot\"", bootStateSource);
+        Assert.DoesNotContain("\"nextSlot\"", bootStateSource);
+        Assert.DoesNotContain("\"nextRootSlot\"", bootStateSource);
+        Assert.IsGreaterThanOrEqualTo(0, readState);
+        Assert.IsGreaterThan(readState, readBootNext);
     }
 
     [TestMethod]

@@ -1,5 +1,6 @@
 #include "boot_state.h"
 #include "globals.h"
+#include "product.h"
 #include "util.h"
 
 EFI_STATUS read_boot_state(EFI_HANDLE image, char *slot, char *root_slot, char *mode, char *recovery_slot) {
@@ -31,7 +32,7 @@ EFI_STATUS read_boot_state(EFI_HANDLE image, char *slot, char *root_slot, char *
     if (EFI_ERROR(status) || !root) {
         return status;
     }
-    status = root->Open(root, &file, L"\\EFI\\HomeHarbor\\boot_state.json", EFI_FILE_MODE_READ, 0);
+    status = root->Open(root, &file, ARCH_AB_BOOT_STATE_PATH, EFI_FILE_MODE_READ, 0);
     if (EFI_ERROR(status) || !file) {
         root->Close(root);
         return status;

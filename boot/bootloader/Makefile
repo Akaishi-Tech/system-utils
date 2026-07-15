@@ -22,6 +22,7 @@ SOURCES := \
 HEADERS := $(wildcard *.h)
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.obj)
 AVB_PUBLIC_KEY_HEADER ?= $(BUILD_DIR)/homeharbor-avb-public-key.h
+PRODUCT_HEADER ?= $(BUILD_DIR)/arch-ab-product.h
 
 CFLAGS := \
 	--target=x86_64-unknown-windows \
@@ -58,16 +59,21 @@ $(OUTPUT): $(OBJECTS)
 	$(CLANG) $(LDFLAGS) -o "$@" $(OBJECTS)
 	@echo "Built $@"
 
-$(BUILD_DIR)/%.obj: %.c $(HEADERS)
+$(BUILD_DIR)/%.obj: %.c $(HEADERS) $(PRODUCT_HEADER)
 	@mkdir -p "$(BUILD_DIR)"
-	$(CLANG) $(CFLAGS) -c "$<" -o "$@"
+	$(CLANG) $(CFLAGS) -include "$(PRODUCT_HEADER)" -c "$<" -o "$@"
 
-$(BUILD_DIR)/avb.obj: avb.c $(HEADERS) $(AVB_PUBLIC_KEY_HEADER)
+$(BUILD_DIR)/avb.obj: avb.c $(HEADERS) $(AVB_PUBLIC_KEY_HEADER) $(PRODUCT_HEADER)
 	@mkdir -p "$(BUILD_DIR)"
-	$(CLANG) $(CFLAGS) -include "$(AVB_PUBLIC_KEY_HEADER)" -c "$<" -o "$@"
+	$(CLANG) $(CFLAGS) -include "$(PRODUCT_HEADER)" -include "$(AVB_PUBLIC_KEY_HEADER)" -c "$<" -o "$@"
 
 $(AVB_PUBLIC_KEY_HEADER):
 	@echo "AVB public key header is missing: $@" >&2
+	@echo "Generate it with the system-build tool before invoking make." >&2
+	@exit 1
+
+$(PRODUCT_HEADER):
+	@echo "Arch A/B product header is missing: $@" >&2
 	@echo "Generate it with the system-build tool before invoking make." >&2
 	@exit 1
 

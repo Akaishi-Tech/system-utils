@@ -11,6 +11,20 @@ public static class ReleaseSequence
     public static long RequireEnvironment()
         => RequirePositive(Environment.GetEnvironmentVariable(EnvironmentVariable), EnvironmentVariable);
 
+    public static long RequireEnvironment(ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        var generic = Environment.GetEnvironmentVariable("ARCH_AB_RELEASE_SEQUENCE");
+        var name = string.IsNullOrWhiteSpace(generic)
+            ? profile.EnvironmentKey("RELEASE_SEQUENCE")
+            : "ARCH_AB_RELEASE_SEQUENCE";
+        var value = string.IsNullOrWhiteSpace(generic)
+            ? Environment.GetEnvironmentVariable(name)
+            : generic;
+        return RequirePositive(value, name);
+    }
+
     public static long RequirePositive(string? value, string label)
         => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
             ? parsed
@@ -55,21 +69,56 @@ public static class ReleaseSequence
         => ReadOptionalOsRelease(path)
            ?? throw new InvalidOperationException($"verified os-release must contain exactly one {OsReleaseKey} value.");
 
+    public static long ReadOsRelease(string path, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var key = profile.Validate().EnvironmentKey("RELEASE_SEQUENCE");
+        return ReadOptionalOsRelease(path, profile)
+               ?? throw new InvalidOperationException($"verified os-release must contain exactly one {key} value.");
+    }
+
     public static long? ReadOptionalOsRelease(string path)
         => ReadOptionalUniqueKeyValue(path, OsReleaseKey, "verified os-release");
+
+    public static long? ReadOptionalOsRelease(string path, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return ReadOptionalUniqueKeyValue(
+            path,
+            profile.Validate().EnvironmentKey("RELEASE_SEQUENCE"),
+            "verified os-release");
+    }
 
     public static long ReadKernelCommandLine(string path)
         => ReadOptionalKernelCommandLine(path)
            ?? throw new InvalidOperationException(
                $"signed kernel command line must contain exactly one {KernelArgument} argument.");
 
+    public static long ReadKernelCommandLine(string path, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var argument = profile.Validate().KernelArgument("release_sequence");
+        return ReadOptionalKernelCommandLine(path, profile)
+               ?? throw new InvalidOperationException(
+                   $"signed kernel command line must contain exactly one {argument} argument.");
+    }
+
     public static long? ReadOptionalKernelCommandLine(string path)
+        => ReadOptionalKernelCommandLine(path, KernelArgument);
+
+    public static long? ReadOptionalKernelCommandLine(string path, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return ReadOptionalKernelCommandLine(path, profile.Validate().KernelArgument("release_sequence"));
+    }
+
+    private static long? ReadOptionalKernelCommandLine(string path, string kernelArgument)
     {
         var content = File.ReadAllText(path);
         var values = content
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Where(token => token.StartsWith(KernelArgument + "=", StringComparison.Ordinal))
-            .Select(token => token[(KernelArgument.Length + 1)..])
+            .Where(token => token.StartsWith(kernelArgument + "=", StringComparison.Ordinal))
+            .Select(token => token[(kernelArgument.Length + 1)..])
             .ToArray();
         if (values.Length == 0)
         {
@@ -79,7 +128,7 @@ public static class ReleaseSequence
         if (values.Length != 1)
         {
             throw new InvalidOperationException(
-                $"signed kernel command line must contain exactly one {KernelArgument} argument.");
+                $"signed kernel command line must contain exactly one {kernelArgument} argument.");
         }
 
         return RequirePositive(values[0], "signed kernel release sequence");
@@ -101,6 +150,29 @@ public static class ReleaseSequence
             .Where(line => !line.StartsWith(OsReleaseKey + "=", StringComparison.Ordinal))
             .ToList();
         lines.Add(OsReleaseKey + "=" + sequence.ToString(CultureInfo.InvariantCulture));
+        await FileWrites.AtomicWriteTextAsync(path, string.Join('\n', lines) + "\n", 0644, cancellationToken);
+    }
+
+    public static async Task StampRootfsOsReleaseAsync(
+        string rootfs,
+        long sequence,
+        ArchAbProductProfile profile,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        _ = RequirePositive(sequence, "release sequence");
+        var path = Path.Combine(Path.GetFullPath(rootfs), "usr", "lib", "os-release");
+        if (!File.Exists(path) || new FileInfo(path).LinkTarget is not null)
+        {
+            throw new InvalidOperationException("rootfs /usr/lib/os-release must be a regular file before stamping releaseSequence.");
+        }
+
+        profile = profile.Validate();
+        var key = profile.EnvironmentKey("RELEASE_SEQUENCE");
+        var lines = (await File.ReadAllLinesAsync(path, cancellationToken))
+            .Where(line => !line.StartsWith(key + "=", StringComparison.Ordinal))
+            .ToList();
+        lines.Add(key + "=" + sequence.ToString(CultureInfo.InvariantCulture));
         await FileWrites.AtomicWriteTextAsync(path, string.Join('\n', lines) + "\n", 0644, cancellationToken);
     }
 

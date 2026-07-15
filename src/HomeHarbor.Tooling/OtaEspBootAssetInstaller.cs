@@ -13,7 +13,29 @@ internal static class OtaEspBootAssetInstaller
         string? mokManagerSource,
         string? mokManagerHash,
         string bootMode)
+        => ValidateKernelAssets(
+            ArchAbProductProfile.HomeHarbor,
+            esp,
+            selectorSource,
+            selectorHash,
+            fallbackSource,
+            fallbackHash,
+            mokManagerSource,
+            mokManagerHash,
+            bootMode);
+
+    internal static void ValidateKernelAssets(
+        ArchAbProductProfile profile,
+        string esp,
+        string selectorSource,
+        string selectorHash,
+        string? fallbackSource,
+        string? fallbackHash,
+        string? mokManagerSource,
+        string? mokManagerHash,
+        string bootMode)
         => _ = BuildInstallPlan(
+            profile,
             esp,
             selectorSource,
             selectorHash,
@@ -35,6 +57,33 @@ internal static class OtaEspBootAssetInstaller
         string bootMode,
         bool dryRun,
         CancellationToken cancellationToken)
+        => await InstallKernelAssetsAsync(
+            runner,
+            ArchAbProductProfile.HomeHarbor,
+            esp,
+            selectorSource,
+            selectorHash,
+            fallbackSource,
+            fallbackHash,
+            mokManagerSource,
+            mokManagerHash,
+            bootMode,
+            dryRun,
+            cancellationToken);
+
+    internal static async Task InstallKernelAssetsAsync(
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        string esp,
+        string selectorSource,
+        string selectorHash,
+        string? fallbackSource,
+        string? fallbackHash,
+        string? mokManagerSource,
+        string? mokManagerHash,
+        string bootMode,
+        bool dryRun,
+        CancellationToken cancellationToken)
     {
         if (dryRun)
         {
@@ -42,6 +91,7 @@ internal static class OtaEspBootAssetInstaller
         }
 
         var plan = BuildInstallPlan(
+            profile,
             esp,
             selectorSource,
             selectorHash,
@@ -61,6 +111,7 @@ internal static class OtaEspBootAssetInstaller
     }
 
     private static EspInstallPlan BuildInstallPlan(
+        ArchAbProductProfile profile,
         string esp,
         string selectorSource,
         string selectorHash,
@@ -70,6 +121,8 @@ internal static class OtaEspBootAssetInstaller
         string? mokManagerHash,
         string bootMode)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         if (bootMode is not ("raw-uki" or "secure-boot-raw-uki"))
         {
             throw new InvalidOperationException("unsupported boot mode for ESP selector update: " + bootMode);
@@ -79,16 +132,16 @@ internal static class OtaEspBootAssetInstaller
             Path.GetFullPath(esp),
             "EFI system partition",
             requireLeafDirectory: true);
-        var selector = RequiredSource(selectorSource, selectorHash, "HomeHarborBoot.efi");
-        var primaryTarget = TargetPath(espRoot, "EFI/HomeHarbor/HomeHarborBoot.efi", requireExisting: false);
+        var selector = RequiredSource(selectorSource, selectorHash, profile.CanonicalSelectorFileName);
+        var primaryTarget = TargetPath(
+            espRoot,
+            Path.GetRelativePath(espRoot, profile.CanonicalSelectorPathForEsp(espRoot)),
+            requireExisting: false);
         var assets = new List<EspAsset>();
 
-        var fallbackTarget = TargetPath(espRoot, "EFI/BOOT/BOOTX64.EFI", requireExisting: true);
-        if (fallbackTarget is not null)
-        {
-            var fallback = RequiredSource(fallbackSource, fallbackHash, "BOOTX64.EFI");
-            assets.Add(new EspAsset(fallback.Path, fallbackTarget, fallback.Sha256));
-        }
+        var fallbackTarget = TargetPath(espRoot, "EFI/BOOT/BOOTX64.EFI", requireExisting: false);
+        var fallback = RequiredSource(fallbackSource, fallbackHash, "BOOTX64.EFI");
+        assets.Add(new EspAsset(fallback.Path, fallbackTarget!, fallback.Sha256));
 
         if (bootMode == "secure-boot-raw-uki")
         {
@@ -159,7 +212,7 @@ internal static class OtaEspBootAssetInstaller
             "ESP boot asset directory");
         target = RootPathGuard.RequireChildPath(target, parent, "ESP boot asset target");
         var temp = RootPathGuard.RequireChildPath(
-            Path.Combine(parent, "." + Path.GetFileName(target) + ".homeharbor-ota-" + Guid.NewGuid().ToString("N")),
+            Path.Combine(parent, "." + Path.GetFileName(target) + ".arch-ab-ota-" + Guid.NewGuid().ToString("N")),
             parent,
             "ESP boot asset temporary file");
 

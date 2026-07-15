@@ -2,6 +2,7 @@
 #include "console.h"
 #include "globals.h"
 #include "partitions.h"
+#include "product.h"
 #include "util.h"
 #include "variables.h"
 
@@ -442,7 +443,7 @@ static int verify_vbmeta_signature(UINT8 *image, UINTN image_size) {
 static int vbmeta_preflight_bypass_warning_disabled(void) {
     UINT8 disabled = 0;
 
-    if (!read_uint8_variable(L"HomeHarborVbmetaPreflightWarningDisabled", &HomeHarborBootVariableGuid, &disabled)) {
+    if (!read_uint8_variable(ARCH_AB_VBMETA_WARNING_DISABLED_NAME, &HomeHarborBootVariableGuid, &disabled)) {
         return 0;
     }
 
@@ -457,7 +458,7 @@ static EFI_STATUS disable_vbmeta_preflight_warning(void) {
     }
 
     return gRT->SetVariable(
-        L"HomeHarborVbmetaPreflightWarningDisabled",
+        ARCH_AB_VBMETA_WARNING_DISABLED_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         sizeof(disabled),
@@ -491,7 +492,7 @@ static CHAR16 read_vbmeta_preflight_choice(void) {
 
 static void halt_boot(CHAR16 *message) {
     print(message);
-    print(L"\r\nHomeHarborBoot: boot halted.\r\n");
+    print(L"\r\n" ARCH_AB_PRODUCT_NAME L"Boot: boot halted.\r\n");
     while (1) {
         if (gBS && gBS->Stall) {
             gBS->Stall(1000000);
@@ -503,12 +504,12 @@ static int allow_vbmeta_preflight_bypass(void) {
     CHAR16 choice;
 
     if (vbmeta_preflight_bypass_warning_disabled()) {
-        print(L"HomeHarborBoot: bypassing vbmeta preflight warning by saved preference.\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: bypassing vbmeta preflight warning by saved preference.\r\n");
         return 1;
     }
 
     drain_console_input();
-    print(L"\r\nWARNING: HomeHarbor vbmeta signature preflight failed.\r\n");
+    print(L"\r\nWARNING: " ARCH_AB_PRODUCT_NAME L" vbmeta signature preflight failed.\r\n");
     print(L"Boot integrity cannot be confirmed before Linux starts.\r\n\r\n");
     print(L"1. Continue this time (10s timeout)\r\n");
     print(L"2. Do not show this again\r\n");
@@ -520,16 +521,16 @@ static int allow_vbmeta_preflight_bypass(void) {
 
     if (choice == L'2') {
         if (disable_vbmeta_preflight_warning() != EFI_SUCCESS) {
-            print(L"HomeHarborBoot: could not save vbmeta warning preference; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: could not save vbmeta warning preference; continuing.\r\n");
         } else {
-            print(L"HomeHarborBoot: vbmeta preflight warning disabled; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: vbmeta preflight warning disabled; continuing.\r\n");
         }
         return 1;
     }
 
     if (choice == L'3') {
         if (enter_firmware_settings() != EFI_SUCCESS) {
-            print(L"HomeHarborBoot: firmware settings handoff is not supported; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: firmware settings handoff is not supported; continuing.\r\n");
             if (gBS && gBS->Stall) {
                 gBS->Stall(3000000);
             }
@@ -537,7 +538,7 @@ static int allow_vbmeta_preflight_bypass(void) {
         return 1;
     }
 
-    print(L"HomeHarborBoot: continuing after vbmeta preflight failure.\r\n");
+    print(ARCH_AB_PRODUCT_NAME L"Boot: continuing after vbmeta preflight failure.\r\n");
     return 1;
 }
 int verify_vbmeta_signature_preflight(
@@ -565,13 +566,13 @@ int verify_vbmeta_signature_preflight(
         return digest_available;
     }
 
-    print(L"HomeHarborBoot: vbmeta signature preflight failed\r\n");
-    if (secure_boot_active) {
-        halt_boot(L"HomeHarborBoot: refusing to boot with Secure Boot enabled and invalid vbmeta.");
+    print(ARCH_AB_PRODUCT_NAME L"Boot: vbmeta signature preflight failed\r\n");
+    if (secure_boot_active || ARCH_AB_AVB_FAIL_CLOSED) {
+        halt_boot(ARCH_AB_PRODUCT_NAME L"Boot: refusing invalid vbmeta under the configured boot policy.");
     }
     allow_vbmeta_preflight_bypass();
     if (!digest_available) {
-        print(L"HomeHarborBoot: refusing to boot without a usable vbmeta digest handoff.\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: refusing to boot without a usable vbmeta digest handoff.\r\n");
         return 0;
     }
     return 1;

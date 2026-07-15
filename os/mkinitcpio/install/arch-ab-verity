@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# Generic hook name used by schemaVersion=2 appliance manifests. system-build
+# replaces the helper paths and help text with the selected product profile
+# before mkinitcpio runs.
+build() {
+  add_module dm_mod
+  add_module dm_verity
+  add_module erofs
+  add_module loop
+  add_binary cryptsetup
+  add_binary dmsetup
+  add_binary lpdump
+  add_binary /boot/init/arch-ab-verity
+  add_binary /usr/lib/arch-ab/arch-ab-avb
+  add_binary sha256sum
+  add_binary mount
+  add_binary umount
+  add_binary veritysetup
+  map add_udev_rule '10-dm.rules' '13-dm-disk.rules' '95-dm-notify.rules'
+  add_runscript
+}
+
+help() {
+  echo 'Opens the immutable EROFS root, modules, firmware, and recovery selected by the Arch A/B product profile.'
+}

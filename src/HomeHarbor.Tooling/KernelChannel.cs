@@ -12,7 +12,7 @@ public static class KernelChannel
 
     public static string Require(string? value, string name = "kernel channel")
         => NormalizeOrNull(value)
-           ?? throw new InvalidOperationException($"{name} must be generic or zfs, got: {Display(value)}");
+           ?? throw new InvalidOperationException($"{name} must be a safe lowercase channel token, got: {Display(value)}");
 
     public static string Normalize(string? value, string name = "kernel channel")
         => Require(value, name);
@@ -26,7 +26,11 @@ public static class KernelChannel
         }
 
         var lower = trimmed.ToLowerInvariant();
-        return lower is Generic or Zfs ? lower : null;
+        return lower.Length <= 64 &&
+            lower[0] is >= 'a' and <= 'z' &&
+            lower.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-')
+            ? lower
+            : null;
     }
 
     private static string Display(string? value)

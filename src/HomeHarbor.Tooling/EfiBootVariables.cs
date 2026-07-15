@@ -31,39 +31,87 @@ public static class EfiBootVariables
         string rootSlot,
         string mode = "normal",
         CancellationToken cancellationToken = default)
+        => await SetOneShotAsync(
+            runner,
+            ArchAbProductProfile.HomeHarbor,
+            bootSlot,
+            rootSlot,
+            mode,
+            cancellationToken);
+
+    public static async Task SetOneShotAsync(
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        string bootSlot,
+        string rootSlot,
+        string mode = "normal",
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         var payload = BuildOneShotPayload(bootSlot, rootSlot, mode);
-        var result = await WriteBootNextAsync(runner, payload, cancellationToken);
-        _ = result.EnsureSuccess("failed to write HomeHarbor EFI boot-next variable");
+        var result = await WriteBootNextAsync(runner, profile, payload, cancellationToken);
+        _ = result.EnsureSuccess($"failed to write {profile.DisplayName} EFI boot-next variable");
     }
 
     public static async Task ClearOneShotAsync(
         ICommandRunner runner,
         CancellationToken cancellationToken = default)
+        => await ClearOneShotAsync(runner, ArchAbProductProfile.HomeHarbor, cancellationToken);
+
+    public static async Task ClearOneShotAsync(
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        CancellationToken cancellationToken = default)
     {
-        _ = await WriteBootNextAsync(runner, string.Empty, cancellationToken);
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
+        var result = await WriteBootNextAsync(runner, profile, string.Empty, cancellationToken);
+        _ = result.EnsureSuccess($"failed to clear {profile.DisplayName} EFI boot-next variable");
     }
 
     public static async Task SetDataUnlockModeAsync(
         ICommandRunner runner,
         string unlockMode,
         CancellationToken cancellationToken = default)
+        => await SetDataUnlockModeAsync(
+            runner,
+            ArchAbProductProfile.HomeHarbor,
+            unlockMode,
+            cancellationToken);
+
+    public static async Task SetDataUnlockModeAsync(
+        ICommandRunner runner,
+        ArchAbProductProfile profile,
+        string unlockMode,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         var normalized = unlockMode.Trim().ToLowerInvariant() switch
         {
             "passphrase" => "passphrase",
             "tpm2" => "tpm2",
             _ => throw new ArgumentException("unlock mode must be passphrase or tpm2", nameof(unlockMode))
         };
-        var result = await WriteVariableAsync(runner, FullDataUnlockModeName, normalized, cancellationToken);
-        _ = result.EnsureSuccess("failed to write HomeHarbor data unlock mode EFI variable");
+        var result = await WriteVariableAsync(
+            runner,
+            profile.FullEfiVariableName("DataUnlockMode"),
+            normalized,
+            cancellationToken);
+        _ = result.EnsureSuccess($"failed to write {profile.DisplayName} data unlock mode EFI variable");
     }
 
     private static async Task<CommandResult> WriteBootNextAsync(
         ICommandRunner runner,
+        ArchAbProductProfile profile,
         string payload,
         CancellationToken cancellationToken)
-        => await WriteVariableAsync(runner, FullBootNextName, payload, cancellationToken);
+        => await WriteVariableAsync(
+            runner,
+            profile.FullEfiVariableName("BootNext"),
+            payload,
+            cancellationToken);
 
     private static async Task<CommandResult> WriteVariableAsync(
         ICommandRunner runner,
@@ -71,7 +119,7 @@ public static class EfiBootVariables
         string payload,
         CancellationToken cancellationToken)
     {
-        var dataFile = Path.Combine(Path.GetTempPath(), "homeharbor-efivar-" + Guid.NewGuid().ToString("N"));
+        var dataFile = Path.Combine(Path.GetTempPath(), "arch-ab-efivar-" + Guid.NewGuid().ToString("N"));
         try
         {
             await File.WriteAllTextAsync(dataFile, payload, cancellationToken);
@@ -88,10 +136,14 @@ public static class EfiBootVariables
     }
 
     private static string EfivarCommand()
-        => Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR") is { Length: > 0 } value ? value : "efivar";
+        => Environment.GetEnvironmentVariable("ARCH_AB_EFIVAR") is { Length: > 0 } generic ? generic
+            : Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR") is { Length: > 0 } legacy ? legacy
+            : "efivar";
 
     private static string EfivarAttributes()
-        => Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR_ATTRIBUTES") is { Length: > 0 } value ? value : DefaultAttributes;
+        => Environment.GetEnvironmentVariable("ARCH_AB_EFIVAR_ATTRIBUTES") is { Length: > 0 } generic ? generic
+            : Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR_ATTRIBUTES") is { Length: > 0 } legacy ? legacy
+            : DefaultAttributes;
 
     private static string NormalizeSlot(string slot)
         => slot.Trim().ToUpperInvariant() switch

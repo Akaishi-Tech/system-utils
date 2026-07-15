@@ -1,5 +1,6 @@
 #include "console.h"
 #include "globals.h"
+#include "product.h"
 #include "util.h"
 #include "variables.h"
 
@@ -15,7 +16,7 @@ int read_efi_boot_next(char *slot, char *root_slot, char *mode, char *recovery_s
         return 0;
     }
 
-    status = gRT->GetVariable(L"HomeHarborBootNext", &HomeHarborBootVariableGuid, &attributes, &size, buffer);
+    status = gRT->GetVariable(ARCH_AB_BOOT_NEXT_NAME, &HomeHarborBootVariableGuid, &attributes, &size, buffer);
     if (EFI_ERROR(status) || size == 0) {
         return 0;
     }
@@ -23,7 +24,7 @@ int read_efi_boot_next(char *slot, char *root_slot, char *mode, char *recovery_s
         size = sizeof(buffer) - 1;
     }
     buffer[size] = 0;
-    gRT->SetVariable(L"HomeHarborBootNext", &HomeHarborBootVariableGuid, 0, 0, NULL);
+    gRT->SetVariable(ARCH_AB_BOOT_NEXT_NAME, &HomeHarborBootVariableGuid, 0, 0, NULL);
 
     if (ascii_starts_with((char *)buffer, "recovery")) {
         requested_slot = payload_component_slot((char *)buffer, 1);
@@ -116,7 +117,7 @@ EFI_STATUS write_efi_boot_current(
     payload[i] = 0;
     size = i;
 
-    return gRT->SetVariable(L"HomeHarborBootCurrent",
+    return gRT->SetVariable(ARCH_AB_BOOT_CURRENT_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         size,
@@ -164,13 +165,13 @@ static void clear_data_passphrase_variable(void) {
     }
 
     gRT->SetVariable(
-        L"HomeHarborDataPassphrase",
+        ARCH_AB_DATA_PASSPHRASE_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         0,
         NULL);
     gRT->SetVariable(
-        L"HomeHarborDataPassphrase",
+        ARCH_AB_DATA_PASSPHRASE_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         0,
@@ -190,7 +191,7 @@ static EFI_STATUS write_data_passphrase_variable(char *passphrase) {
     }
 
     return gRT->SetVariable(
-        L"HomeHarborDataPassphrase",
+        ARCH_AB_DATA_PASSPHRASE_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         size,
@@ -234,7 +235,7 @@ void prompt_for_data_passphrase_if_needed(void) {
     char mode[32];
     char passphrase[512];
 
-    if (!read_ascii_variable(L"HomeHarborDataUnlockMode", &HomeHarborBootVariableGuid, mode, sizeof(mode))) {
+    if (!read_ascii_variable(ARCH_AB_DATA_UNLOCK_MODE_NAME, &HomeHarborBootVariableGuid, mode, sizeof(mode))) {
         return;
     }
     if (!ascii_starts_with(mode, "passphrase")) {
@@ -243,13 +244,13 @@ void prompt_for_data_passphrase_if_needed(void) {
 
     clear_data_passphrase_variable();
     reset_console_input();
-    print(L"\r\nHomeHarbor data passphrase: ");
+    print(L"\r\n" ARCH_AB_PRODUCT_NAME L" data passphrase: ");
     if (!read_secret_line(passphrase, sizeof(passphrase))) {
-        print(L"HomeHarborBoot: empty data passphrase; continuing without early unlock secret.\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: empty data passphrase; continuing without early unlock secret.\r\n");
         return;
     }
     if (write_data_passphrase_variable(passphrase) != EFI_SUCCESS) {
-        print(L"HomeHarborBoot: failed to pass data unlock secret to initramfs.\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: failed to pass data unlock secret to initramfs.\r\n");
     }
     zero_bytes(passphrase, sizeof(passphrase));
 }
@@ -279,7 +280,7 @@ int secure_boot_enabled(void) {
 static int secure_boot_warning_disabled(void) {
     UINT8 disabled = 0;
 
-    if (!read_uint8_variable(L"HomeHarborSecureBootWarningDisabled", &HomeHarborBootVariableGuid, &disabled)) {
+    if (!read_uint8_variable(ARCH_AB_SECURE_BOOT_WARNING_DISABLED_NAME, &HomeHarborBootVariableGuid, &disabled)) {
         return 0;
     }
 
@@ -294,7 +295,7 @@ static EFI_STATUS disable_secure_boot_warning(void) {
     }
 
     return gRT->SetVariable(
-        L"HomeHarborSecureBootWarningDisabled",
+        ARCH_AB_SECURE_BOOT_WARNING_DISABLED_NAME,
         &HomeHarborBootVariableGuid,
         EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
         sizeof(disabled),
@@ -351,7 +352,7 @@ EFI_STATUS enter_firmware_settings(void) {
         return status;
     }
 
-    print(L"HomeHarborBoot: rebooting to firmware settings...\r\n");
+    print(ARCH_AB_PRODUCT_NAME L"Boot: rebooting to firmware settings...\r\n");
     if (gBS && gBS->Stall) {
         gBS->Stall(1000000);
     }
@@ -367,7 +368,7 @@ void show_secure_boot_warning(void) {
 
     drain_console_input();
     print(L"\r\nWARNING: Secure Boot is not enabled.\r\n");
-    print(L"HomeHarbor boot integrity protections are reduced.\r\n\r\n");
+    print(ARCH_AB_PRODUCT_NAME L" boot integrity protections are reduced.\r\n\r\n");
     print(L"1. Continue this time (10s timeout)\r\n");
     print(L"2. Do not show this again\r\n");
     print(L"3. Enter Firmware settings to config\r\n\r\n");
@@ -378,16 +379,16 @@ void show_secure_boot_warning(void) {
 
     if (choice == L'2') {
         if (disable_secure_boot_warning() != EFI_SUCCESS) {
-            print(L"HomeHarborBoot: could not save Secure Boot warning preference; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: could not save Secure Boot warning preference; continuing.\r\n");
         } else {
-            print(L"HomeHarborBoot: Secure Boot warning disabled; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: Secure Boot warning disabled; continuing.\r\n");
         }
         return;
     }
 
     if (choice == L'3') {
         if (enter_firmware_settings() != EFI_SUCCESS) {
-            print(L"HomeHarborBoot: firmware settings handoff is not supported; continuing.\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: firmware settings handoff is not supported; continuing.\r\n");
             if (gBS && gBS->Stall) {
                 gBS->Stall(3000000);
             }
@@ -395,5 +396,5 @@ void show_secure_boot_warning(void) {
         return;
     }
 
-    print(L"HomeHarborBoot: continuing with Secure Boot disabled.\r\n");
+    print(ARCH_AB_PRODUCT_NAME L"Boot: continuing with Secure Boot disabled.\r\n");
 }

@@ -3,6 +3,7 @@
 #include "boot_state.h"
 #include "efi.h"
 #include "globals.h"
+#include "product.h"
 #include "util.h"
 #include "variables.h"
 
@@ -27,17 +28,19 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     gBS->SetWatchdogTimer(0, 0, 0, NULL);
 
     secure_boot_active = secure_boot_enabled();
+#if ARCH_AB_WARN_SECURE_BOOT
     show_secure_boot_warning();
+#endif
 
-    print(L"HomeHarborBoot: selecting boot slot\r\n");
+    print(ARCH_AB_PRODUCT_NAME L"Boot: selecting boot slot\r\n");
     read_boot_state(ImageHandle, slot, root_slot, mode, recovery_slot);
     if (read_efi_boot_next(slot, root_slot, mode, recovery_slot)) {
-        print(L"HomeHarborBoot: consumed EFI boot-next variable\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: consumed EFI boot-next variable\r\n");
     }
 
     if (mode[0] == 'r') {
         if (!valid_slot(recovery_slot)) {
-            print(L"HomeHarborBoot: refusing invalid recovery slot\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: refusing invalid recovery slot\r\n");
             return EFI_SECURITY_VIOLATION;
         }
         if (recovery_slot[0] == 'B') {
@@ -49,7 +52,7 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
         }
     } else {
         if (!valid_slot(slot) || !valid_slot(root_slot)) {
-            print(L"HomeHarborBoot: refusing invalid normal boot slot\r\n");
+            print(ARCH_AB_PRODUCT_NAME L"Boot: refusing invalid normal boot slot\r\n");
             return EFI_SECURITY_VIOLATION;
         }
         if (slot[0] == 'B') {
@@ -65,7 +68,7 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     }
     status = write_efi_boot_current(slot, root_slot, mode, recovery_slot, vbmeta_digest);
     if (status != EFI_SUCCESS) {
-        print(L"HomeHarborBoot: refusing to boot without a fresh vbmeta digest handoff\r\n");
+        print(ARCH_AB_PRODUCT_NAME L"Boot: refusing to boot without a fresh vbmeta digest handoff\r\n");
         return EFI_ERROR(status) ? status : EFI_SECURITY_VIOLATION;
     }
     if (mode[0] != 'r') {

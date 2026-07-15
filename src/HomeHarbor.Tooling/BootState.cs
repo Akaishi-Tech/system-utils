@@ -26,11 +26,20 @@ public static class BootState
     };
 
     public static string PathForEsp(string espPath)
-        => Path.Combine(espPath, RelativePath.Replace('/', Path.DirectorySeparatorChar));
+        => PathForEsp(espPath, ArchAbProductProfile.HomeHarbor);
+
+    public static string PathForEsp(string espPath, ArchAbProductProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return profile.Validate().BootStatePathForEsp(espPath);
+    }
 
     public static HomeHarborBootState Read(string espPath)
+        => Read(espPath, ArchAbProductProfile.HomeHarbor);
+
+    public static HomeHarborBootState Read(string espPath, ArchAbProductProfile profile)
     {
-        var path = PathForEsp(espPath);
+        var path = PathForEsp(espPath, profile);
         if (!File.Exists(path))
         {
             return New("A", "A", "A");
@@ -42,24 +51,42 @@ public static class BootState
     }
 
     public static void Write(string espPath, HomeHarborBootState state)
+        => Write(espPath, state, ArchAbProductProfile.HomeHarbor);
+
+    public static void Write(string espPath, HomeHarborBootState state, ArchAbProductProfile profile)
     {
         var normalized = Normalize(state) with
         {
             Generation = Math.Max(0, state.Generation),
             UpdatedAt = string.IsNullOrWhiteSpace(state.UpdatedAt) ? Now() : state.UpdatedAt
         };
-        FileWrites.AtomicWriteText(PathForEsp(espPath), JsonSerializer.Serialize(normalized, JsonOptions) + "\n", 0644);
+        FileWrites.AtomicWriteText(PathForEsp(espPath, profile), JsonSerializer.Serialize(normalized, JsonOptions) + "\n", 0644);
     }
 
     public static HomeHarborBootState New(string defaultSlot, string defaultRootSlot, string recoverySlot)
         => Normalize(new HomeHarborBootState(defaultSlot, defaultRootSlot, null, null, null, recoverySlot, 1, Now()));
 
     public static void Initialize(string espPath, string defaultSlot = "A", string defaultRootSlot = "A", string recoverySlot = "A")
-        => Write(espPath, New(defaultSlot, defaultRootSlot, recoverySlot));
+        => Initialize(espPath, ArchAbProductProfile.HomeHarbor, defaultSlot, defaultRootSlot, recoverySlot);
+
+    public static void Initialize(
+        string espPath,
+        ArchAbProductProfile profile,
+        string defaultSlot = "A",
+        string defaultRootSlot = "A",
+        string recoverySlot = "A")
+        => Write(espPath, New(defaultSlot, defaultRootSlot, recoverySlot), profile);
 
     public static void SetDefault(string espPath, string bootSlot, string? rootSlot = null)
+        => SetDefault(espPath, ArchAbProductProfile.HomeHarbor, bootSlot, rootSlot);
+
+    public static void SetDefault(
+        string espPath,
+        ArchAbProductProfile profile,
+        string bootSlot,
+        string? rootSlot = null)
     {
-        var state = Read(espPath);
+        var state = Read(espPath, profile);
         Write(espPath, state with
         {
             DefaultSlot = NormalizeSlot(bootSlot),
@@ -69,13 +96,21 @@ public static class BootState
             NextMode = null,
             Generation = state.Generation + 1,
             UpdatedAt = Now()
-        });
+        }, profile);
     }
 
     public static void SetOneShot(string espPath, string bootSlot, string rootSlot, string mode = "normal")
+        => SetOneShot(espPath, ArchAbProductProfile.HomeHarbor, bootSlot, rootSlot, mode);
+
+    public static void SetOneShot(
+        string espPath,
+        ArchAbProductProfile profile,
+        string bootSlot,
+        string rootSlot,
+        string mode = "normal")
     {
         var normalizedMode = NormalizeMode(mode);
-        var state = Read(espPath);
+        var state = Read(espPath, profile);
         Write(espPath, state with
         {
             NextSlot = NormalizeSlot(bootSlot),
@@ -83,23 +118,29 @@ public static class BootState
             NextMode = normalizedMode == "normal" ? null : normalizedMode,
             Generation = state.Generation + 1,
             UpdatedAt = Now()
-        });
+        }, profile);
     }
 
     public static void SetRecovery(string espPath, string slot)
+        => SetRecovery(espPath, ArchAbProductProfile.HomeHarbor, slot);
+
+    public static void SetRecovery(string espPath, ArchAbProductProfile profile, string slot)
     {
-        var state = Read(espPath);
+        var state = Read(espPath, profile);
         Write(espPath, state with
         {
             RecoverySlot = NormalizeSlot(slot),
             Generation = state.Generation + 1,
             UpdatedAt = Now()
-        });
+        }, profile);
     }
 
     public static void ClearNext(string espPath)
+        => ClearNext(espPath, ArchAbProductProfile.HomeHarbor);
+
+    public static void ClearNext(string espPath, ArchAbProductProfile profile)
     {
-        var state = Read(espPath);
+        var state = Read(espPath, profile);
         Write(espPath, state with
         {
             NextSlot = null,
@@ -107,7 +148,7 @@ public static class BootState
             NextMode = null,
             Generation = state.Generation + 1,
             UpdatedAt = Now()
-        });
+        }, profile);
     }
 
     private static HomeHarborBootState Normalize(HomeHarborBootState state)
