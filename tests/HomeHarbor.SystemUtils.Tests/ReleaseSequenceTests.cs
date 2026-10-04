@@ -38,9 +38,9 @@ public sealed class ReleaseSequenceTests
                 osRelease,
                 "NAME=HomeHarbor\nHOMEHARBOR_RELEASE_SEQUENCE=1\nHOMEHARBOR_RELEASE_SEQUENCE=2\n");
 
-            await ReleaseSequence.StampRootfsOsReleaseAsync(root, 42);
+            await ReleaseSequence.StampRootfsOsReleaseAsync(root, 42, ArchAbProductProfile.HomeHarbor);
 
-            Assert.AreEqual(42, ReleaseSequence.ReadOsRelease(osRelease));
+            Assert.AreEqual(42, ReleaseSequence.ReadOsRelease(osRelease, ArchAbProductProfile.HomeHarbor));
             _ = Assert.ContainsSingle(
                 line => line.StartsWith(ReleaseSequence.OsReleaseKey + "=", StringComparison.Ordinal), File.ReadLines(osRelease));
         }
@@ -61,7 +61,7 @@ public sealed class ReleaseSequenceTests
             File.WriteAllText(osRelease, ReleaseSequence.OsReleaseKey + "=41\n");
             File.WriteAllText(cmdline, "quiet " + ReleaseSequence.KernelArgument + "=42\n");
 
-            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: false);
+            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, ArchAbProductProfile.HomeHarbor, allowSequenceBootstrap: false);
             Assert.AreEqual(41, anchors.Root);
             Assert.AreEqual(42, anchors.Kernel);
             Assert.AreEqual(42, anchors.Floor);
@@ -84,8 +84,8 @@ public sealed class ReleaseSequenceTests
             File.WriteAllText(cmdline, "quiet\n");
 
             _ = Assert.ThrowsExactly<InvalidOperationException>(
-                () => OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: false));
-            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, allowSequenceBootstrap: true);
+                () => OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, ArchAbProductProfile.HomeHarbor, allowSequenceBootstrap: false));
+            var anchors = OtaApplyCommand.TrustedCurrentReleaseAnchors(osRelease, cmdline, ArchAbProductProfile.HomeHarbor, allowSequenceBootstrap: true);
             Assert.AreEqual(0, anchors.Root);
             Assert.AreEqual(0, anchors.Kernel);
         }
@@ -110,13 +110,35 @@ public sealed class ReleaseSequenceTests
                 cmdline,
                 ReleaseSequence.KernelArgument + "=1 " + ReleaseSequence.KernelArgument + "=2\n");
 
-            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadOsRelease(osRelease));
-            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadKernelCommandLine(cmdline));
+            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadOsRelease(osRelease, ArchAbProductProfile.HomeHarbor));
+            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadKernelCommandLine(cmdline, ArchAbProductProfile.HomeHarbor));
 
             File.WriteAllText(osRelease, ReleaseSequence.OsReleaseKey + "=0\n");
             File.WriteAllText(cmdline, ReleaseSequence.KernelArgument + "=-1\n");
-            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadOsRelease(osRelease));
-            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadKernelCommandLine(cmdline));
+            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadOsRelease(osRelease, ArchAbProductProfile.HomeHarbor));
+            _ = Assert.ThrowsExactly<InvalidOperationException>(() => ReleaseSequence.ReadKernelCommandLine(cmdline, ArchAbProductProfile.HomeHarbor));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task StampRootfs_Rejects_Ancestor_Symlinks_Before_Writing()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var image = Directory.CreateDirectory(Path.Combine(root, "image")).FullName;
+            var outside = Directory.CreateDirectory(Path.Combine(root, "outside", "lib")).FullName;
+            var release = Path.Combine(outside, "os-release");
+            File.WriteAllText(release, "NAME=Fixture\n");
+            Directory.CreateSymbolicLink(Path.Combine(image, "usr"), Path.GetDirectoryName(outside)!);
+
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                ReleaseSequence.StampRootfsOsReleaseAsync(image, 42, ArchAbProductProfile.HomeHarbor));
+            Assert.AreEqual("NAME=Fixture\n", File.ReadAllText(release));
         }
         finally
         {

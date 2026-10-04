@@ -22,14 +22,20 @@ public static class OtaApplyCommand
     };
 
     public static Command CreateCommand(ICommandRunner runner)
-        => CreateCommand(runner, ArchAbProductProfile.HomeHarbor);
+        => CreateCommandCore(runner, profile: null);
 
     public static Command CreateCommand(ICommandRunner runner, ArchAbProductProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        profile = profile.Validate();
+        return CreateCommandCore(runner, profile.Validate());
+    }
+
+    private static Command CreateCommandCore(ICommandRunner runner, ArchAbProductProfile? profile)
+    {
         var options = OtaApplyOptions.CreateCommandOptions(profile);
-        var command = new Command("ota-apply", $"Apply a {profile.DisplayName} Arch A/B OTA bundle.");
+        var command = new Command("ota-apply", profile is null
+            ? "Apply an Arch A/B OTA bundle for an explicitly configured product."
+            : $"Apply a {profile.DisplayName} Arch A/B OTA bundle.");
         options.AddTo(command);
         command.SetAction(async (parseResult, cancellationToken) =>
             await RunAsync(OtaApplyOptions.FromParseResult(parseResult, options), runner, cancellationToken));
@@ -37,7 +43,7 @@ public static class OtaApplyCommand
     }
 
     public static async Task<int> RunAsync(string[] args, ICommandRunner runner, CancellationToken cancellationToken)
-        => await RunAsync(args, runner, ArchAbProductProfile.HomeHarbor, cancellationToken);
+        => await RunCoreAsync(args, runner, profile: null, cancellationToken);
 
     public static async Task<int> RunAsync(
         string[] args,
@@ -46,7 +52,15 @@ public static class OtaApplyCommand
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        profile = profile.Validate();
+        return await RunCoreAsync(args, runner, profile.Validate(), cancellationToken);
+    }
+
+    private static async Task<int> RunCoreAsync(
+        string[] args,
+        ICommandRunner runner,
+        ArchAbProductProfile? profile,
+        CancellationToken cancellationToken)
+    {
         if (args.Any(arg => arg is "-h" or "--help"))
         {
             Console.WriteLine("""
@@ -438,7 +452,7 @@ public static class OtaApplyCommand
                 targetRootSlot = OppositeSlot(activeRootSlot);
                 targetRootLower = SlotLower(targetRootSlot);
                 rootLogical = "root_" + targetRootLower;
-                rootMapName = profile.Id + "-update-root-" + targetRootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+                rootMapName = profile.RuntimePrefix + "-update-root-" + targetRootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             }
             else
             {
@@ -454,8 +468,8 @@ public static class OtaApplyCommand
             var superDevice = applyOptions.SuperDevice;
             var modulesLogical = "modules_" + targetBootLower;
             var firmwareLogical = "firmware_" + targetBootLower;
-            var modulesMapName = profile.Id + "-update-modules-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
-            var firmwareMapName = profile.Id + "-update-firmware-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+            var modulesMapName = profile.RuntimePrefix + "-update-modules-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+            var firmwareMapName = profile.RuntimePrefix + "-update-firmware-" + targetBootLower + "-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             var bootDevice = applyOptions.BootDevice ?? "/dev/disk/by-partlabel/boot_" + targetBootLower;
             var recoveryDevice = applyOptions.RecoveryDevice ?? "/dev/disk/by-partlabel/recovery_" + targetBootLower;
             var vbmetaPartition = "vbmeta_" + targetRootLower;
@@ -651,19 +665,19 @@ public static class OtaApplyCommand
     {
         ArgumentNullException.ThrowIfNull(profile);
         profile = profile.Validate();
-        var systemPrefix = profile.Id + "-system-ota-";
+        var systemPrefix = profile.RuntimePrefix + "-system-ota-";
         if (top.StartsWith(systemPrefix, StringComparison.Ordinal))
         {
             return ValidBundleNameTail(top[systemPrefix.Length..]);
         }
 
-        var legacyKernelPrefix = profile.Id + "-kernel-ota-";
+        var legacyKernelPrefix = profile.RuntimePrefix + "-kernel-ota-";
         if (top.StartsWith(legacyKernelPrefix, StringComparison.Ordinal))
         {
             return ValidBundleNameTail(top[legacyKernelPrefix.Length..]);
         }
 
-        var kernelPrefix = profile.Id + "-kernel-";
+        var kernelPrefix = profile.RuntimePrefix + "-kernel-";
         if (!top.StartsWith(kernelPrefix, StringComparison.Ordinal))
         {
             return false;
@@ -1470,7 +1484,7 @@ public static class OtaApplyCommand
         => Path.Combine(stateDir, "boot_" + SlotLower(slot) + ".env");
 
     private static string EntryIdForSlot(ArchAbProductProfile profile, string slot)
-        => profile.Id + "_" + SlotLower(slot) + ".conf";
+        => profile.RuntimePrefix + "_" + SlotLower(slot) + ".conf";
 
     private static void ValidateKernelRelease(string kernelRelease)
     {
@@ -1545,7 +1559,7 @@ public static class OtaApplyCommand
         => ResolveTargetDataUnlockMode(
             targetCrypttab,
             currentDataUnlockMode,
-            ArchAbProductProfile.HomeHarbor);
+            ArchAbProductProfile.LoadConfigured());
 
     internal static string ResolveTargetDataUnlockMode(
         string targetCrypttab,
@@ -2064,7 +2078,7 @@ public static class OtaApplyCommand
         => TrustedCurrentReleaseAnchors(
             osReleasePath,
             cmdlinePath,
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             allowSequenceBootstrap);
 
     internal static TrustedReleaseAnchors TrustedCurrentReleaseAnchors(
@@ -2167,9 +2181,9 @@ public static class OtaApplyCommand
         string? VerifyScript)
     {
         public static OtaApplyOptions Parse(string[] args)
-            => Parse(args, ArchAbProductProfile.HomeHarbor);
+            => Parse(args, profile: null);
 
-        public static OtaApplyOptions Parse(string[] args, ArchAbProductProfile profile)
+        public static OtaApplyOptions Parse(string[] args, ArchAbProductProfile? profile)
         {
             var commandOptions = CreateCommandOptions(profile);
             var command = new Command("ota-apply");
@@ -2181,32 +2195,31 @@ public static class OtaApplyCommand
         }
 
         public static CommandOptions CreateCommandOptions()
-            => CreateCommandOptions(ArchAbProductProfile.HomeHarbor);
+            => CreateCommandOptions(profile: null);
 
-        public static CommandOptions CreateCommandOptions(ArchAbProductProfile profile)
+        public static CommandOptions CreateCommandOptions(ArchAbProductProfile? profile)
         {
-            ArgumentNullException.ThrowIfNull(profile);
-            profile = profile.Validate();
+            profile = profile?.Validate();
             return new(
                 profile,
                 NullableStringOption("--product-profile", "Arch A/B product profile JSON."),
                 new Argument<string>("bundle") { Description = "Arch A/B OTA bundle." },
-                StringOption("--public-key", DefaultPublicKey(profile), "Release public key."),
-                StringOption("--state-dir", DefaultStateDirectory(profile), "OTA state directory."),
-                StringOption("--work-dir", DefaultWorkDirectory(profile), "Root-owned OTA extraction work directory."),
+                StringOption("--public-key", profile is null ? string.Empty : DefaultPublicKey(profile), "Release public key."),
+                StringOption("--state-dir", profile is null ? string.Empty : DefaultStateDirectory(profile), "OTA state directory."),
+                StringOption("--work-dir", profile is null ? string.Empty : DefaultWorkDirectory(profile), "Root-owned OTA extraction work directory."),
                 NullableStringOption("--channel-file", "OTA channel file."),
                 NullableStringOption("--channel", "Expected OTA release channel."),
                 NullableStringOption("--kernel-channel-file", "Kernel channel file."),
                 NullableStringOption("--kernel-channel", "Expected kernel channel."),
                 StringOption("--esp", "/efi", "EFI system partition mount path."),
-                StringOption("--boot-env", DefaultBootEnvironment(profile), "Current boot environment file."),
+                StringOption("--boot-env", profile is null ? string.Empty : DefaultBootEnvironment(profile), "Current boot environment file."),
                 StringOption("--current-os-release", "/usr/lib/os-release", "Verified current rootfs os-release path."),
                 StringOption("--current-cmdline", "/proc/cmdline", "Signed current kernel command line path."),
                 new Option<bool>("--allow-sequence-bootstrap") { Description = "Allow a controlled transition from a legacy image missing releaseSequence anchors." },
                 new Option<bool>("--dry-run") { Description = "Print the OTA plan without applying it." },
                 new Option<bool>("--reboot") { Description = "Reboot after applying the OTA." },
                 new Option<bool>("--no-reboot") { Description = "Do not reboot after applying the OTA." },
-                StringOption("--data-unlock-metadata", DefaultDataUnlockMetadata(profile), "Data unlock metadata path."),
+                StringOption("--data-unlock-metadata", profile is null ? string.Empty : DefaultDataUnlockMetadata(profile), "Data unlock metadata path."),
                 StringOption("--current-crypttab", "/etc/crypttab", "Current crypttab path."),
                 NullableStringOption("--target-crypttab", "Target crypttab path."),
                 NullableStringOption("--active-slot", "Override active slot."),
@@ -2219,24 +2232,20 @@ public static class OtaApplyCommand
                 NullableStringOption("--verify-script", "Manifest verification helper script."));
         }
 
-        /* Legacy HomeHarbor defaults are intentionally retained by the parameterless
-         * entry points. Profile-aware callers derive all product-owned paths here. */
         private static string DefaultPublicKey(ArchAbProductProfile profile)
-            => Path.Combine("/etc", profile.Id, "release.pub.pem");
+            => Path.Combine("/etc", profile.RuntimePrefix, "release.pub.pem");
 
         private static string DefaultStateDirectory(ArchAbProductProfile profile)
-            => Path.Combine("/var/lib", profile.Id, "ota");
+            => Path.Combine("/var/lib", profile.RuntimePrefix, "ota");
 
         private static string DefaultWorkDirectory(ArchAbProductProfile profile)
-            => profile.Id == ArchAbProductProfile.HomeHarbor.Id
-                ? "/homeharbor-data/.homeharbor-ota-work"
-                : Path.Combine(DefaultStateDirectory(profile), "work");
+            => Path.Combine(DefaultStateDirectory(profile), "work");
 
         private static string DefaultBootEnvironment(ArchAbProductProfile profile)
-            => Path.Combine("/run", profile.Id + "-boot", "boot.env");
+            => Path.Combine("/run", profile.RuntimePrefix + "-boot", "boot.env");
 
         private static string DefaultDataUnlockMetadata(ArchAbProductProfile profile)
-            => Path.Combine("/var/lib", profile.Id, "security", "data-unlock.json");
+            => Path.Combine("/var/lib", profile.RuntimePrefix, "security", "data-unlock.json");
 
         private static bool WasSpecified(ParseResult parseResult, string optionName)
             => parseResult.Tokens.Any(token => string.Equals(token.Value, optionName, StringComparison.Ordinal));
@@ -2252,11 +2261,7 @@ public static class OtaApplyCommand
 
         public static OtaApplyOptions FromParseResult(ParseResult parseResult, CommandOptions options)
         {
-            var profilePath = parseResult.GetValue(options.ProductProfile);
-            var profile = string.IsNullOrWhiteSpace(profilePath)
-                ? options.DefaultProfile
-                : ArchAbProductProfile.Load(profilePath);
-            profile = profile.Validate();
+            var profile = ResolveProfile(parseResult.GetValue(options.ProductProfile), options.DefaultProfile);
             var stateDir = ProfileDefault(
                 parseResult,
                 options.StateDir,
@@ -2300,6 +2305,11 @@ public static class OtaApplyCommand
                 parseResult.GetValue(options.VerifyScript));
         }
 
+        private static ArchAbProductProfile ResolveProfile(string? profilePath, ArchAbProductProfile? fallback)
+            => string.IsNullOrWhiteSpace(profilePath)
+                ? fallback?.Validate() ?? ArchAbProductProfile.LoadConfigured()
+                : ArchAbProductProfile.Load(profilePath);
+
         private static bool RebootValue(ParseResult parseResult, CommandOptions options)
         {
             _ = options;
@@ -2325,7 +2335,7 @@ public static class OtaApplyCommand
             => new(name) { Description = description };
 
         public sealed record CommandOptions(
-            ArchAbProductProfile DefaultProfile,
+            ArchAbProductProfile? DefaultProfile,
             Option<string?> ProductProfile,
             Argument<string> Bundle,
             Option<string> PublicKey,
@@ -2385,6 +2395,18 @@ public static class OtaApplyCommand
                 command.Options.Add(RecoveryDevice);
                 command.Options.Add(VbmetaDevice);
                 command.Options.Add(VerifyScript);
+                command.Validators.Add(result =>
+                {
+                    try
+                    {
+                        _ = ResolveProfile(result.GetValue(ProductProfile), DefaultProfile);
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or
+                        IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        result.AddError(exception.Message);
+                    }
+                });
             }
         }
     }

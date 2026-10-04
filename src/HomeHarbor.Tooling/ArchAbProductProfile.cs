@@ -6,8 +6,7 @@ namespace HomeHarbor.Tooling;
 
 /// <summary>
 /// Product-specific names used by the reusable Arch A/B boot and update code.
-/// The legacy HomeHarbor values remain the defaults for callers which do not
-/// pass a profile.
+/// Callers must supply a profile or configure ARCH_AB_PRODUCT_PROFILE.
 /// </summary>
 public sealed partial record ArchAbProductProfile(
     string Id,
@@ -19,6 +18,11 @@ public sealed partial record ArchAbProductProfile(
     string EfiVariablePrefix,
     string EfiVendorGuid)
 {
+    public string? PackagePrefix { get; init; }
+
+    [JsonIgnore]
+    public string RuntimePrefix => PackagePrefix ?? Id;
+
     public static ArchAbProductProfile HomeHarbor { get; } = new(
         "homeharbor",
         "HomeHarbor",
@@ -29,6 +33,18 @@ public sealed partial record ArchAbProductProfile(
         "HomeHarbor",
         EfiBootVariables.VendorGuid);
 
+    public static ArchAbProductProfile LoadConfigured()
+    {
+        var path = Environment.GetEnvironmentVariable("ARCH_AB_PRODUCT_PROFILE");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new InvalidOperationException(
+                "an explicit Arch A/B product profile is required; pass a profile or set ARCH_AB_PRODUCT_PROFILE");
+        }
+
+        return Load(path);
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -38,6 +54,9 @@ public sealed partial record ArchAbProductProfile(
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}$")]
     private static partial Regex SafeIdPattern();
+
+    [GeneratedRegex("^[A-Za-z0-9@._+-]+$")]
+    private static partial Regex SafeRuntimePrefixPattern();
 
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9]{0,63}$")]
     private static partial Regex SafeVariablePrefixPattern();
@@ -78,6 +97,11 @@ public sealed partial record ArchAbProductProfile(
         if (!SafeIdPattern().IsMatch(Id ?? string.Empty))
         {
             throw new InvalidOperationException("product id must be a safe lowercase token");
+        }
+        if (PackagePrefix is not null &&
+            (PackagePrefix is "." or ".." || !SafeRuntimePrefixPattern().IsMatch(PackagePrefix)))
+        {
+            throw new InvalidOperationException("packagePrefix must be a safe package and runtime path token");
         }
         if (string.IsNullOrWhiteSpace(DisplayName) || DisplayName.Any(character => char.IsControl(character)))
         {
@@ -158,7 +182,7 @@ public sealed partial record ArchAbProductProfile(
                 .Replace('/', Path.DirectorySeparatorChar),
             CanonicalSelectorFileName);
 
-    public string DataCrypttabName => Id + "-data";
+    public string DataCrypttabName => RuntimePrefix + "-data";
 
     private static string NormalizeRelativePath(string? value, string name)
     {

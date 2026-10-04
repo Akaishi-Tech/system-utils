@@ -44,25 +44,33 @@ public static class BootEnvironment
         => Read(path).TryGetValue(key, out var value) ? value : null;
 
     public static string ToText(HomeHarborBootEnvironment env)
+        => ToText(env, ArchAbProductProfile.LoadConfigured());
+
+    public static string ToText(HomeHarborBootEnvironment env, ArchAbProductProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+        profile = profile.Validate();
         var builder = new StringBuilder();
-        Append(builder, "HOMEHARBOR_BOOT_SLOT", env.BootSlot);
-        Append(builder, "HOMEHARBOR_SLOT", env.RootSlot);
-        Append(builder, "HOMEHARBOR_ROOT_LOGICAL", env.RootLogical);
-        Append(builder, "HOMEHARBOR_KERNEL_RELEASE", env.KernelRelease);
-        Append(builder, "HOMEHARBOR_MODULES_LOGICAL", env.ModulesLogical);
-        Append(builder, "HOMEHARBOR_FIRMWARE_LOGICAL", env.FirmwareLogical);
-        Append(builder, "HOMEHARBOR_VBMETA_PARTITION", env.VbmetaPartition);
-        Append(builder, "HOMEHARBOR_VBMETA_DIGEST", env.VbmetaDigest);
-        Append(builder, "HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST", env.RootDescriptorDigest);
-        Append(builder, "HOMEHARBOR_MODULES_DESCRIPTOR_DIGEST", env.ModulesDescriptorDigest);
-        Append(builder, "HOMEHARBOR_FIRMWARE_DESCRIPTOR_DIGEST", env.FirmwareDescriptorDigest);
-        Append(builder, "HOMEHARBOR_VERSION", env.Version);
+        Append(builder, profile.EnvironmentKey("BOOT_SLOT"), env.BootSlot);
+        Append(builder, profile.EnvironmentKey("SLOT"), env.RootSlot);
+        Append(builder, profile.EnvironmentKey("ROOT_LOGICAL"), env.RootLogical);
+        Append(builder, profile.EnvironmentKey("KERNEL_RELEASE"), env.KernelRelease);
+        Append(builder, profile.EnvironmentKey("MODULES_LOGICAL"), env.ModulesLogical);
+        Append(builder, profile.EnvironmentKey("FIRMWARE_LOGICAL"), env.FirmwareLogical);
+        Append(builder, profile.EnvironmentKey("VBMETA_PARTITION"), env.VbmetaPartition);
+        Append(builder, profile.EnvironmentKey("VBMETA_DIGEST"), env.VbmetaDigest);
+        Append(builder, profile.EnvironmentKey("ROOT_DESCRIPTOR_DIGEST"), env.RootDescriptorDigest);
+        Append(builder, profile.EnvironmentKey("MODULES_DESCRIPTOR_DIGEST"), env.ModulesDescriptorDigest);
+        Append(builder, profile.EnvironmentKey("FIRMWARE_DESCRIPTOR_DIGEST"), env.FirmwareDescriptorDigest);
+        Append(builder, profile.EnvironmentKey("VERSION"), env.Version);
         return builder.ToString();
     }
 
     public static void Write(string path, HomeHarborBootEnvironment env)
         => FileWrites.AtomicWriteText(path, ToText(env), 0644);
+
+    public static void Write(string path, HomeHarborBootEnvironment env, ArchAbProductProfile profile)
+        => FileWrites.AtomicWriteText(path, ToText(env, profile), 0644);
 
     private static void Append(StringBuilder builder, string key, string value)
     {

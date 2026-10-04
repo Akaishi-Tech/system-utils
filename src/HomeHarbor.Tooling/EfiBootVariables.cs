@@ -33,7 +33,7 @@ public static class EfiBootVariables
         CancellationToken cancellationToken = default)
         => await SetOneShotAsync(
             runner,
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             bootSlot,
             rootSlot,
             mode,
@@ -57,7 +57,7 @@ public static class EfiBootVariables
     public static async Task ClearOneShotAsync(
         ICommandRunner runner,
         CancellationToken cancellationToken = default)
-        => await ClearOneShotAsync(runner, ArchAbProductProfile.HomeHarbor, cancellationToken);
+        => await ClearOneShotAsync(runner, ArchAbProductProfile.LoadConfigured(), cancellationToken);
 
     public static async Task ClearOneShotAsync(
         ICommandRunner runner,
@@ -76,7 +76,7 @@ public static class EfiBootVariables
         CancellationToken cancellationToken = default)
         => await SetDataUnlockModeAsync(
             runner,
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             unlockMode,
             cancellationToken);
 
@@ -137,12 +137,10 @@ public static class EfiBootVariables
 
     private static string EfivarCommand()
         => Environment.GetEnvironmentVariable("ARCH_AB_EFIVAR") is { Length: > 0 } generic ? generic
-            : Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR") is { Length: > 0 } legacy ? legacy
             : "efivar";
 
     private static string EfivarAttributes()
         => Environment.GetEnvironmentVariable("ARCH_AB_EFIVAR_ATTRIBUTES") is { Length: > 0 } generic ? generic
-            : Environment.GetEnvironmentVariable("HOMEHARBOR_EFIVAR_ATTRIBUTES") is { Length: > 0 } legacy ? legacy
             : DefaultAttributes;
 
     private static string NormalizeSlot(string slot)

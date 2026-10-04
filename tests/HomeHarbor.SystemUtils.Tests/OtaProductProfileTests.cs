@@ -1,3 +1,4 @@
+using System.CommandLine;
 using System.Security.Cryptography;
 using System.Text.Json;
 using HomeHarbor.Tooling;
@@ -16,6 +17,26 @@ public sealed class OtaProductProfileTests
         "BREAKWATER",
         "Breakwater",
         EfiBootVariables.VendorGuid);
+
+    [TestMethod]
+    public void Package_Prefix_Drives_Runtime_Paths_And_Bundle_Names()
+    {
+        var profile = Breakwater with { PackagePrefix = "bw-package" };
+        Assert.IsTrue(OtaApplyCommand.ValidBundleTop("bw-package-system-ota-1.2.3", profile));
+        Assert.IsTrue(OtaApplyCommand.ValidBundleTop("bw-package-kernel-network-ota-1.2.3", profile));
+        Assert.IsFalse(OtaApplyCommand.ValidBundleTop("breakwater-system-ota-1.2.3", profile));
+        var command = OtaApplyCommand.CreateCommand(new RecordingRunner(), profile);
+        var parsed = command.Parse(["unused.tar.gz"]);
+        Assert.IsEmpty(parsed.Errors);
+        string? DefaultValue(string name)
+            => parsed.GetValue((Option<string>)command.Options.Single(option => option.Name == name));
+        Assert.AreEqual("/etc/bw-package/release.pub.pem", DefaultValue("--public-key"));
+        Assert.AreEqual("/var/lib/bw-package/ota", DefaultValue("--state-dir"));
+        Assert.AreEqual("/var/lib/bw-package/ota/work", DefaultValue("--work-dir"));
+        Assert.AreEqual("/run/bw-package-boot/boot.env", DefaultValue("--boot-env"));
+        Assert.AreEqual("/var/lib/bw-package/security/data-unlock.json", DefaultValue("--data-unlock-metadata"));
+        Assert.AreEqual("breakwater", profile.Id);
+    }
 
     [TestMethod]
     public void Breakwater_Profile_Drives_Bundle_And_Release_Anchors()
@@ -41,8 +62,8 @@ public sealed class OtaProductProfileTests
 
             Assert.AreEqual(41, anchors.Root);
             Assert.AreEqual(42, anchors.Kernel);
-            Assert.IsNull(ReleaseSequence.ReadOptionalOsRelease(osRelease));
-            Assert.IsNull(ReleaseSequence.ReadOptionalKernelCommandLine(cmdline));
+            Assert.IsNull(ReleaseSequence.ReadOptionalOsRelease(osRelease, ArchAbProductProfile.HomeHarbor));
+            Assert.IsNull(ReleaseSequence.ReadOptionalKernelCommandLine(cmdline, ArchAbProductProfile.HomeHarbor));
         }
         finally
         {

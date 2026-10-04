@@ -17,7 +17,7 @@ public static class OtaCommitter
         => await CommitAsync(
             options,
             runner,
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             cancellationToken);
 
     public static async Task<int> CommitAsync(

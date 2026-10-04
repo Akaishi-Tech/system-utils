@@ -98,6 +98,7 @@ public sealed class OtaBootSelectorTests
 
             await OtaEspBootAssetInstaller.InstallKernelAssetsAsync(
                 runner,
+                ArchAbProductProfile.HomeHarbor,
                 esp,
                 selector,
                 Hash(selector),
@@ -138,6 +139,7 @@ public sealed class OtaBootSelectorTests
 
             await OtaEspBootAssetInstaller.InstallKernelAssetsAsync(
                 runner,
+                ArchAbProductProfile.HomeHarbor,
                 esp,
                 Path.Combine(root, "missing-selector"),
                 new string('a', 64),
@@ -173,14 +175,14 @@ public sealed class OtaBootSelectorTests
 
             var symlink = Assert.ThrowsExactly<InvalidOperationException>(() =>
                 OtaEspBootAssetInstaller.ValidateKernelAssets(
-                    esp, selector, Hash(selector), null, null, null, null, "raw-uki"));
+                    ArchAbProductProfile.HomeHarbor, esp, selector, Hash(selector), null, null, null, null, "raw-uki"));
             Assert.Contains("symbolic link", symlink.Message);
 
             File.Delete(Path.Combine(homeHarbor, "HomeHarborBoot.efi"));
             File.WriteAllText(Path.Combine(boot, "BOOTX64.EFI"), "installed fallback");
             var missingFallback = Assert.ThrowsExactly<InvalidOperationException>(() =>
                 OtaEspBootAssetInstaller.ValidateKernelAssets(
-                    esp, selector, Hash(selector), null, null, null, null, "raw-uki"));
+                    ArchAbProductProfile.HomeHarbor, esp, selector, Hash(selector), null, null, null, null, "raw-uki"));
             Assert.Contains("BOOTX64.EFI", missingFallback.Message);
         }
         finally

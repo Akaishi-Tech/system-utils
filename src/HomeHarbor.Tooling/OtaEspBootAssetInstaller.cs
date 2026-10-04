@@ -14,7 +14,7 @@ internal static class OtaEspBootAssetInstaller
         string? mokManagerHash,
         string bootMode)
         => ValidateKernelAssets(
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             esp,
             selectorSource,
             selectorHash,
@@ -59,7 +59,7 @@ internal static class OtaEspBootAssetInstaller
         CancellationToken cancellationToken)
         => await InstallKernelAssetsAsync(
             runner,
-            ArchAbProductProfile.HomeHarbor,
+            ArchAbProductProfile.LoadConfigured(),
             esp,
             selectorSource,
             selectorHash,

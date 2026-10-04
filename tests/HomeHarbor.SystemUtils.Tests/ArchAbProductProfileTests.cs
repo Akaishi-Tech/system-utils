@@ -52,6 +52,39 @@ public sealed class ArchAbProductProfileTests
     }
 
     [TestMethod]
+    public void Runtime_Prefix_RoundTrips_Separately_From_Product_Identity()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "arch-ab-profile-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var product = Breakwater with { PackagePrefix = "bw-package" };
+            product.Write(path);
+            var loaded = ArchAbProductProfile.Load(path);
+            Assert.AreEqual("breakwater", loaded.Id);
+            Assert.AreEqual("bw-package", loaded.RuntimePrefix);
+            Assert.AreEqual("bw-package-data", loaded.DataCrypttabName);
+            Assert.AreEqual(Breakwater.EfiVariableName("BootNext"), loaded.EfiVariableName("BootNext"));
+            Assert.DoesNotContain("runtimePrefix", File.ReadAllText(path));
+            Assert.AreEqual("breakwater", Breakwater.RuntimePrefix);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(".")]
+    [DataRow("..")]
+    [DataRow("../escape")]
+    [DataRow("bad prefix")]
+    [DataRow("bad\\prefix")]
+    public void Runtime_Prefix_Rejects_Unsafe_Path_Tokens(string prefix)
+        => Assert.ThrowsExactly<InvalidOperationException>(() =>
+            (Breakwater with { PackagePrefix = prefix }).Validate());
+
+    [TestMethod]
     public void Kernel_Channel_Allows_Product_Defined_Safe_Channel()
     {
         Assert.AreEqual("network", KernelChannel.Require("NETWORK"));

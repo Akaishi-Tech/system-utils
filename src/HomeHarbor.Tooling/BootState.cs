@@ -26,7 +26,7 @@ public static class BootState
     };
 
     public static string PathForEsp(string espPath)
-        => PathForEsp(espPath, ArchAbProductProfile.HomeHarbor);
+        => PathForEsp(espPath, ArchAbProductProfile.LoadConfigured());
 
     public static string PathForEsp(string espPath, ArchAbProductProfile profile)
     {
@@ -35,7 +35,7 @@ public static class BootState
     }
 
     public static HomeHarborBootState Read(string espPath)
-        => Read(espPath, ArchAbProductProfile.HomeHarbor);
+        => Read(espPath, ArchAbProductProfile.LoadConfigured());
 
     public static HomeHarborBootState Read(string espPath, ArchAbProductProfile profile)
     {
@@ -51,7 +51,7 @@ public static class BootState
     }
 
     public static void Write(string espPath, HomeHarborBootState state)
-        => Write(espPath, state, ArchAbProductProfile.HomeHarbor);
+        => Write(espPath, state, ArchAbProductProfile.LoadConfigured());
 
     public static void Write(string espPath, HomeHarborBootState state, ArchAbProductProfile profile)
     {
@@ -67,7 +67,7 @@ public static class BootState
         => Normalize(new HomeHarborBootState(defaultSlot, defaultRootSlot, null, null, null, recoverySlot, 1, Now()));
 
     public static void Initialize(string espPath, string defaultSlot = "A", string defaultRootSlot = "A", string recoverySlot = "A")
-        => Initialize(espPath, ArchAbProductProfile.HomeHarbor, defaultSlot, defaultRootSlot, recoverySlot);
+        => Initialize(espPath, ArchAbProductProfile.LoadConfigured(), defaultSlot, defaultRootSlot, recoverySlot);
 
     public static void Initialize(
         string espPath,
@@ -78,7 +78,7 @@ public static class BootState
         => Write(espPath, New(defaultSlot, defaultRootSlot, recoverySlot), profile);
 
     public static void SetDefault(string espPath, string bootSlot, string? rootSlot = null)
-        => SetDefault(espPath, ArchAbProductProfile.HomeHarbor, bootSlot, rootSlot);
+        => SetDefault(espPath, ArchAbProductProfile.LoadConfigured(), bootSlot, rootSlot);
 
     public static void SetDefault(
         string espPath,
@@ -100,7 +100,7 @@ public static class BootState
     }
 
     public static void SetOneShot(string espPath, string bootSlot, string rootSlot, string mode = "normal")
-        => SetOneShot(espPath, ArchAbProductProfile.HomeHarbor, bootSlot, rootSlot, mode);
+        => SetOneShot(espPath, ArchAbProductProfile.LoadConfigured(), bootSlot, rootSlot, mode);
 
     public static void SetOneShot(
         string espPath,
@@ -122,7 +122,7 @@ public static class BootState
     }
 
     public static void SetRecovery(string espPath, string slot)
-        => SetRecovery(espPath, ArchAbProductProfile.HomeHarbor, slot);
+        => SetRecovery(espPath, ArchAbProductProfile.LoadConfigured(), slot);
 
     public static void SetRecovery(string espPath, ArchAbProductProfile profile, string slot)
     {
@@ -136,7 +136,7 @@ public static class BootState
     }
 
     public static void ClearNext(string espPath)
-        => ClearNext(espPath, ArchAbProductProfile.HomeHarbor);
+        => ClearNext(espPath, ArchAbProductProfile.LoadConfigured());
 
     public static void ClearNext(string espPath, ArchAbProductProfile profile)
     {

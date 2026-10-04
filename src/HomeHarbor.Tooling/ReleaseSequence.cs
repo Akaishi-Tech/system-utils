@@ -9,7 +9,7 @@ public static class ReleaseSequence
     public const string KernelArgument = "homeharbor.release_sequence";
 
     public static long RequireEnvironment()
-        => RequirePositive(Environment.GetEnvironmentVariable(EnvironmentVariable), EnvironmentVariable);
+        => RequireEnvironment(ArchAbProductProfile.LoadConfigured());
 
     public static long RequireEnvironment(ArchAbProductProfile profile)
     {
@@ -66,8 +66,7 @@ public static class ReleaseSequence
     }
 
     public static long ReadOsRelease(string path)
-        => ReadOptionalOsRelease(path)
-           ?? throw new InvalidOperationException($"verified os-release must contain exactly one {OsReleaseKey} value.");
+        => ReadOsRelease(path, ArchAbProductProfile.LoadConfigured());
 
     public static long ReadOsRelease(string path, ArchAbProductProfile profile)
     {
@@ -78,7 +77,7 @@ public static class ReleaseSequence
     }
 
     public static long? ReadOptionalOsRelease(string path)
-        => ReadOptionalUniqueKeyValue(path, OsReleaseKey, "verified os-release");
+        => ReadOptionalOsRelease(path, ArchAbProductProfile.LoadConfigured());
 
     public static long? ReadOptionalOsRelease(string path, ArchAbProductProfile profile)
     {
@@ -90,9 +89,7 @@ public static class ReleaseSequence
     }
 
     public static long ReadKernelCommandLine(string path)
-        => ReadOptionalKernelCommandLine(path)
-           ?? throw new InvalidOperationException(
-               $"signed kernel command line must contain exactly one {KernelArgument} argument.");
+        => ReadKernelCommandLine(path, ArchAbProductProfile.LoadConfigured());
 
     public static long ReadKernelCommandLine(string path, ArchAbProductProfile profile)
     {
@@ -104,7 +101,7 @@ public static class ReleaseSequence
     }
 
     public static long? ReadOptionalKernelCommandLine(string path)
-        => ReadOptionalKernelCommandLine(path, KernelArgument);
+        => ReadOptionalKernelCommandLine(path, ArchAbProductProfile.LoadConfigured());
 
     public static long? ReadOptionalKernelCommandLine(string path, ArchAbProductProfile profile)
     {
@@ -134,24 +131,11 @@ public static class ReleaseSequence
         return RequirePositive(values[0], "signed kernel release sequence");
     }
 
-    public static async Task StampRootfsOsReleaseAsync(
+    public static Task StampRootfsOsReleaseAsync(
         string rootfs,
         long sequence,
         CancellationToken cancellationToken = default)
-    {
-        _ = RequirePositive(sequence, "release sequence");
-        var path = Path.Combine(Path.GetFullPath(rootfs), "usr", "lib", "os-release");
-        if (!File.Exists(path) || new FileInfo(path).LinkTarget is not null)
-        {
-            throw new InvalidOperationException("rootfs /usr/lib/os-release must be a regular file before stamping releaseSequence.");
-        }
-
-        var lines = (await File.ReadAllLinesAsync(path, cancellationToken))
-            .Where(line => !line.StartsWith(OsReleaseKey + "=", StringComparison.Ordinal))
-            .ToList();
-        lines.Add(OsReleaseKey + "=" + sequence.ToString(CultureInfo.InvariantCulture));
-        await FileWrites.AtomicWriteTextAsync(path, string.Join('\n', lines) + "\n", 0644, cancellationToken);
-    }
+        => StampRootfsOsReleaseAsync(rootfs, sequence, ArchAbProductProfile.LoadConfigured(), cancellationToken);
 
     public static async Task StampRootfsOsReleaseAsync(
         string rootfs,
@@ -161,7 +145,9 @@ public static class ReleaseSequence
     {
         ArgumentNullException.ThrowIfNull(profile);
         _ = RequirePositive(sequence, "release sequence");
-        var path = Path.Combine(Path.GetFullPath(rootfs), "usr", "lib", "os-release");
+        var root = Path.GetFullPath(rootfs);
+        var path = RootPathGuard.RequireChildPath(
+            Path.Combine(root, "usr", "lib", "os-release"), root, "rootfs release sequence file");
         if (!File.Exists(path) || new FileInfo(path).LinkTarget is not null)
         {
             throw new InvalidOperationException("rootfs /usr/lib/os-release must be a regular file before stamping releaseSequence.");
