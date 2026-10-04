@@ -5,7 +5,7 @@ namespace HomeHarbor.Tooling;
 public static partial class SecurityGuards
 {
     public static bool IsSafeVersion(string value)
-        => SafeVersionRegex().IsMatch(value);
+        => value is not ("." or "..") && SafeVersionRegex().IsMatch(value);
 
     public static bool IsSafeReleaseKeyId(string keyId)
         => SafeReleaseKeyIdRegex().IsMatch(keyId) && keyId != "dev" && !keyId.StartsWith("test-", StringComparison.Ordinal);
