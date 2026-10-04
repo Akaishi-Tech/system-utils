@@ -1,9 +1,9 @@
 #!/usr/bin/ash
 
-homeharbor_verity_helper=/boot/init/homeharbor-verity
+arch_ab_verity_helper=/boot/init/@ARCH_AB_PACKAGE_PREFIX@-verity
 
-homeharbor_halt_without_shell() {
-  echo "HomeHarbor emergency shell is disabled for this build; halting."
+arch_ab_halt_without_shell() {
+  echo "Arch A/B emergency shell is disabled for this build; halting."
   sync
   poweroff -f 2>/dev/null || reboot -f 2>/dev/null || halt -f 2>/dev/null || true
   while :; do
@@ -11,25 +11,25 @@ homeharbor_halt_without_shell() {
   done
 }
 
-homeharbor_run_verity_helper() {
-  if [ ! -x "${homeharbor_verity_helper}" ]; then
-    echo "HomeHarbor init helper is missing: ${homeharbor_verity_helper}"
-    homeharbor_halt_without_shell
+arch_ab_run_verity_helper() {
+  if [ ! -x "${arch_ab_verity_helper}" ]; then
+    echo "Arch A/B init helper is missing: ${arch_ab_verity_helper}"
+    arch_ab_halt_without_shell
   fi
 
-  "${homeharbor_verity_helper}" "$1"
+  "${arch_ab_verity_helper}" "$1"
 }
 
-homeharbor_apply_helper_root() {
-  [ -f /run/homeharbor/root ] || return 0
-  IFS= read -r root </run/homeharbor/root || return 1
+arch_ab_apply_helper_root() {
+  [ -f /run/@ARCH_AB_PACKAGE_PREFIX@/root ] || return 0
+  IFS= read -r root </run/@ARCH_AB_PACKAGE_PREFIX@/root || return 1
 }
 
 run_hook() {
-  homeharbor_run_verity_helper hook || return $?
-  homeharbor_apply_helper_root
+  arch_ab_run_verity_helper hook || return $?
+  arch_ab_apply_helper_root
 }
 
 run_latehook() {
-  homeharbor_run_verity_helper latehook
+  arch_ab_run_verity_helper latehook
 }

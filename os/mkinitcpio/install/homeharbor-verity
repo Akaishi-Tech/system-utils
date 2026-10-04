@@ -17,8 +17,8 @@ build() {
   add_binary dmsetup
   add_binary lpdump
   add_binary mdadm
-  add_binary /boot/init/homeharbor-verity
-  add_binary /usr/lib/homeharbor/homeharbor-avb
+  add_binary /boot/init/@ARCH_AB_PACKAGE_PREFIX@-verity
+  add_binary /usr/lib/@ARCH_AB_PACKAGE_PREFIX@/@ARCH_AB_PACKAGE_PREFIX@-avb
   add_binary sha256sum
   add_binary mount
   add_binary umount
@@ -32,12 +32,12 @@ build() {
 
 help() {
   cat <<HELPEOF
-Opens the HomeHarbor EROFS root, modules, and firmware selected by the OTA-maintained boot environment.
+Opens the Arch A/B EROFS root, modules, and firmware selected by the OTA-maintained boot environment.
 Kernel parameters:
-  root=/dev/mapper/homeharbor-root
-  homeharbor.super=/dev/disk/by-partlabel/super
-  homeharbor.boot_state=/dev/disk/by-label/state
-  homeharbor.boot_generic=1
-  homeharbor.recovery=1
+  root=/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-root
+  @ARCH_AB_KERNEL_PARAMETER_PREFIX@.super=/dev/disk/by-partlabel/super
+  @ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_state=/dev/disk/by-label/state
+  @ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_generic=1
+  @ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery=1
 HELPEOF
 }

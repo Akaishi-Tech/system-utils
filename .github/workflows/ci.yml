@@ -20,3 +20,4 @@ jobs:
       - run: dotnet build system-utils.slnx --no-restore -p:TreatWarningsAsErrors=true
       - run: dotnet test tests/HomeHarbor.SystemUtils.Tests/HomeHarbor.SystemUtils.Tests.csproj --no-build
       - run: make -C boot/bootloader test
+      - run: make -C boot/init test

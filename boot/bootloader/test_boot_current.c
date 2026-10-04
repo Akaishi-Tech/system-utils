@@ -18,7 +18,7 @@ static EFI_STATUS capture_set_variable(
     UINTN size,
     void *data) {
     (void)guid;
-    if (!name || name[0] != L'H' || size >= sizeof(captured_payload)) {
+    if (!name || name[0] != L'T' || size >= sizeof(captured_payload)) {
         return 1;
     }
     memcpy(captured_payload, data, (size_t)size);
@@ -31,11 +31,11 @@ static EFI_STATUS capture_set_variable(
 
 static int expect_payload(const char *expected) {
     if (strcmp(captured_payload, expected) != 0 || captured_size != strlen(expected)) {
-        fprintf(stderr, "unexpected HomeHarborBootCurrent payload: %s\n", captured_payload);
+        fprintf(stderr, "unexpected TestApplianceBootCurrent payload: %s\n", captured_payload);
         return 0;
     }
     if (captured_attributes != (EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS)) {
-        fprintf(stderr, "unexpected HomeHarborBootCurrent attributes\n");
+        fprintf(stderr, "unexpected TestApplianceBootCurrent attributes\n");
         return 0;
     }
     return 1;

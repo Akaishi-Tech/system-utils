@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
     int status;
 
     if (argc != 4 && argc != 5) {
-        fprintf(stderr, "usage: homeharbor-avb descriptor VBMETA_IMAGE PARTITION_NAME [EXPECTED_VBMETA_DIGEST]\n");
+        fprintf(stderr, "usage: @ARCH_AB_PACKAGE_PREFIX@-avb descriptor VBMETA_IMAGE PARTITION_NAME [EXPECTED_VBMETA_DIGEST]\n");
         return 2;
     }
     if (strcmp(argv[1], "descriptor") != 0) {

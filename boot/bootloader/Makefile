@@ -1,5 +1,5 @@
 ROOT := $(abspath ../..)
-OUTPUT ?= $(ROOT)/artifacts/HomeHarborBoot.efi
+OUTPUT ?= $(ROOT)/artifacts/arch-ab-boot.efi
 BUILD_DIR ?= $(ROOT)/.work/efi-loader
 
 CLANG ?= clang
@@ -49,9 +49,9 @@ all: $(OUTPUT)
 test: $(BUILD_DIR)/test_boot_current
 	$(BUILD_DIR)/test_boot_current
 
-$(BUILD_DIR)/test_boot_current: test_boot_current.c variables.c variables.h globals.c globals.h efi.h
+$(BUILD_DIR)/test_boot_current: test_boot_current.c variables.c variables.h globals.c globals.h efi.h product.h test_product.h
 	@mkdir -p "$(BUILD_DIR)"
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -fshort-wchar -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(CURDIR)" \
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -fshort-wchar -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(CURDIR)" -include test_product.h \
 		test_boot_current.c variables.c globals.c -o "$@"
 
 $(OUTPUT): $(OBJECTS)

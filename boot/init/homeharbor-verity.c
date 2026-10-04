@@ -18,16 +18,16 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define HOMEHARBOR_GUID "8be4df61-93ca-4d2c-bb7c-0f9d9aee5f3a"
-#define RUN_DIR "/run/homeharbor"
+#define ARCH_AB_GUID "@ARCH_AB_EFI_VENDOR_GUID@"
+#define RUN_DIR "/run/@ARCH_AB_PACKAGE_PREFIX@"
 #define ROOT_PATH RUN_DIR "/root"
 #define STATE_PATH RUN_DIR "/init-state.env"
-#define BOOT_RUN_DIR "/run/homeharbor-boot"
+#define BOOT_RUN_DIR "/run/@ARCH_AB_PACKAGE_PREFIX@-boot"
 #define BOOT_ENV_PATH BOOT_RUN_DIR "/boot.env"
 #define LEGACY_BOOT_ENV_PATH RUN_DIR "/boot.env"
 
-#ifndef HOMEHARBOR_ENABLE_INITRAMFS_EMERGENCY_SHELL
-#define HOMEHARBOR_ENABLE_INITRAMFS_EMERGENCY_SHELL 0
+#ifndef ARCH_AB_ENABLE_INITRAMFS_EMERGENCY_SHELL
+#define ARCH_AB_ENABLE_INITRAMFS_EMERGENCY_SHELL 0
 #endif
 
 typedef struct {
@@ -95,9 +95,9 @@ typedef struct {
     char *data_first_mapper;
     DataDevice *data_devices;
     size_t data_device_capacity;
-} HomeHarborState;
+} ArchAbState;
 
-static HomeHarborState state;
+static ArchAbState state;
 
 static char *xstrdup(const char *value) {
     char *copy = strdup(value ? value : "");
@@ -195,7 +195,7 @@ static int is_digit_char(int c) {
     return isdigit(c);
 }
 
-#if HOMEHARBOR_ENABLE_INITRAMFS_EMERGENCY_SHELL
+#if ARCH_AB_ENABLE_INITRAMFS_EMERGENCY_SHELL
 static void launch_interactive_shell(void) {
     const char *shell = access("/bin/ash", X_OK) == 0 ? "/bin/ash" : "/bin/sh";
     pid_t pid = fork();
@@ -212,7 +212,7 @@ static void launch_interactive_shell(void) {
 #else
 static void halt_on_failure(void) __attribute__((noreturn));
 static void halt_on_failure(void) {
-    fputs("HomeHarbor emergency shell is disabled for this build; halting.\n", stderr);
+    fputs("Arch A/B emergency shell is disabled for this build; halting.\n", stderr);
     sync();
     (void)reboot(RB_POWER_OFF);
     (void)reboot(RB_HALT_SYSTEM);
@@ -229,8 +229,8 @@ static void fail(const char *format, ...) {
     vfprintf(stderr, format, args);
     va_end(args);
     fputc('\n', stderr);
-#if HOMEHARBOR_ENABLE_INITRAMFS_EMERGENCY_SHELL
-    fputs("HomeHarbor emergency shell is enabled for this debug build.\n", stderr);
+#if ARCH_AB_ENABLE_INITRAMFS_EMERGENCY_SHELL
+    fputs("Arch A/B emergency shell is enabled for this debug build.\n", stderr);
     launch_interactive_shell();
     exit(1);
 #else
@@ -253,13 +253,13 @@ static void mkdir_p(const char *path, mode_t mode) {
         if (*p == '/') {
             *p = '\0';
             if (mkdir(copy, mode) != 0 && errno != EEXIST) {
-                fail("HomeHarbor could not create directory: %s", copy);
+                fail("Arch A/B could not create directory: %s", copy);
             }
             *p = '/';
         }
     }
     if (mkdir(copy, mode) != 0 && errno != EEXIST) {
-        fail("HomeHarbor could not create directory: %s", copy);
+        fail("Arch A/B could not create directory: %s", copy);
     }
     free(copy);
 }
@@ -497,7 +497,7 @@ static void write_file_bytes(const char *path, const void *data, size_t len, mod
     free(parent);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd < 0) {
-        fail("HomeHarbor could not write %s", path);
+        fail("Arch A/B could not write %s", path);
     }
     const unsigned char *bytes = data;
     size_t written = 0;
@@ -505,7 +505,7 @@ static void write_file_bytes(const char *path, const void *data, size_t len, mod
         ssize_t chunk = write(fd, bytes + written, len - written);
         if (chunk <= 0) {
             close(fd);
-            fail("HomeHarbor could not write %s", path);
+            fail("Arch A/B could not write %s", path);
         }
         written += (size_t)chunk;
     }
@@ -577,13 +577,13 @@ static char *boot_env_path(const char *config, const char *mount_root) {
 
 static void validate_logical(const char *label, const char *value) {
     if (!chars_match(value, is_logical_char)) {
-        fail("HomeHarbor %s logical partition is invalid", label);
+        fail("Arch A/B %s logical partition is invalid", label);
     }
 }
 
 static void validate_sha256(const char *label, const char *value) {
     if (!chars_match(value, is_hex_char) || strlen(value) != 64) {
-        fail("HomeHarbor %s SHA-256 digest is invalid", label);
+        fail("Arch A/B %s SHA-256 digest is invalid", label);
     }
 }
 
@@ -596,7 +596,7 @@ static void set_addon_sha_by_suffix(const char *suffix, const char *sha256) {
     }
     AddonSha *next = reallocarray(state.addon_shas, state.addon_sha_count + 1, sizeof(AddonSha));
     if (!next) {
-        fail("HomeHarbor kernel addon state allocation failed");
+        fail("Arch A/B kernel addon state allocation failed");
     }
     state.addon_shas = next;
     state.addon_shas[state.addon_sha_count].suffix = xstrdup(suffix);
@@ -636,18 +636,18 @@ static void parse_addon_keys(void) {
     for (char *part = strtok_r(copy, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
         if (!chars_match(part, is_addon_char)) {
             free(copy);
-            fail("HomeHarbor kernel addon key is invalid");
+            fail("Arch A/B kernel addon key is invalid");
         }
         for (size_t i = 0; i < state.addon_key_count; i++) {
             if (strcmp(state.addon_keys[i], part) == 0) {
                 free(copy);
-                fail("HomeHarbor kernel addon list contains a duplicate key");
+                fail("Arch A/B kernel addon list contains a duplicate key");
             }
         }
         char **next = reallocarray(state.addon_keys, state.addon_key_count + 1, sizeof(char *));
         if (!next) {
             free(copy);
-            fail("HomeHarbor kernel addon state allocation failed");
+            fail("Arch A/B kernel addon state allocation failed");
         }
         state.addon_keys = next;
         state.addon_keys[state.addon_key_count++] = xstrdup(part);
@@ -666,7 +666,7 @@ static void validate_addons(void) {
 
 static void set_data_device_value(int index, const char *key, const char *value) {
     if (index < 0) {
-        fail("HomeHarbor data device index is invalid");
+        fail("Arch A/B data device index is invalid");
     }
     if ((size_t)(index + 1) > state.data_device_capacity) {
         size_t next_capacity = state.data_device_capacity ? state.data_device_capacity : 4;
@@ -675,7 +675,7 @@ static void set_data_device_value(int index, const char *key, const char *value)
         }
         DataDevice *next = reallocarray(state.data_devices, next_capacity, sizeof(DataDevice));
         if (!next) {
-            fail("HomeHarbor data device state allocation failed");
+            fail("Arch A/B data device state allocation failed");
         }
         for (size_t i = state.data_device_capacity; i < next_capacity; i++) {
             next[i].luks_uuid = NULL;
@@ -700,7 +700,7 @@ static void parse_key_value_file(const char *path, void (*callback)(const char *
     size_t cap = 0;
 
     if (!file) {
-        fail("HomeHarbor could not read %s", path);
+        fail("Arch A/B could not read %s", path);
     }
     while (getline(&line, &cap, file) >= 0) {
         size_t len = strlen(line);
@@ -714,7 +714,7 @@ static void parse_key_value_file(const char *path, void (*callback)(const char *
         if (!equals) {
             free(line);
             fclose(file);
-            fail("HomeHarbor env file has an invalid line");
+            fail("Arch A/B env file has an invalid line");
         }
         *equals = '\0';
         callback(line, equals + 1);
@@ -724,40 +724,40 @@ static void parse_key_value_file(const char *path, void (*callback)(const char *
 }
 
 static void read_boot_env_line(const char *key, const char *value) {
-    if (strcmp(key, "HOMEHARBOR_BOOT_SLOT") == 0) {
+    if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_SLOT") == 0) {
         set_string(&state.boot_slot, value);
-    } else if (strcmp(key, "HOMEHARBOR_BOOT_MODE") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_MODE") == 0) {
         set_string(&state.boot_mode, value);
-    } else if (strcmp(key, "HOMEHARBOR_SLOT") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_SLOT") == 0) {
         set_string(&state.slot, value);
-    } else if (strcmp(key, "HOMEHARBOR_ROOT_LOGICAL") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_LOGICAL") == 0) {
         set_string(&state.root_logical, value);
-    } else if (strcmp(key, "HOMEHARBOR_KERNEL_RELEASE") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_KERNEL_RELEASE") == 0) {
         set_string(&state.kernel_release, value);
-    } else if (strcmp(key, "HOMEHARBOR_MODULES_LOGICAL") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_MODULES_LOGICAL") == 0) {
         set_string(&state.modules_logical, value);
-    } else if (strcmp(key, "HOMEHARBOR_FIRMWARE_LOGICAL") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_FIRMWARE_LOGICAL") == 0) {
         set_string(&state.firmware_logical, value);
-    } else if (strcmp(key, "HOMEHARBOR_VBMETA_PARTITION") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_PARTITION") == 0) {
         set_string(&state.vbmeta_partition, value);
-    } else if (strcmp(key, "HOMEHARBOR_VBMETA_DIGEST") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_DIGEST") == 0) {
         set_string(&state.vbmeta_digest, value);
-    } else if (strcmp(key, "HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_DESCRIPTOR_DIGEST") == 0) {
         set_string(&state.root_digest, value);
-    } else if (strcmp(key, "HOMEHARBOR_MODULES_DESCRIPTOR_DIGEST") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_MODULES_DESCRIPTOR_DIGEST") == 0) {
         set_string(&state.modules_digest, value);
-    } else if (strcmp(key, "HOMEHARBOR_FIRMWARE_DESCRIPTOR_DIGEST") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_FIRMWARE_DESCRIPTOR_DIGEST") == 0) {
         set_string(&state.firmware_digest, value);
-    } else if (strcmp(key, "HOMEHARBOR_VERSION") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_VERSION") == 0) {
         set_string(&state.version, value);
-    } else if (strcmp(key, "HOMEHARBOR_ADDONS") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDONS") == 0) {
         set_string(&state.addons, value);
-    } else if (strncmp(key, "HOMEHARBOR_ADDON_", 17) == 0 && strlen(key) > 24 && strcmp(key + strlen(key) - 7, "_SHA256") == 0) {
-        size_t suffix_len = strlen(key) - 17 - 7;
-        char *suffix = strndup(key + 17, suffix_len);
+    } else if (strncmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_", sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_") - 1) == 0 && strlen(key) > sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_") - 1 + 7 && strcmp(key + strlen(key) - 7, "_SHA256") == 0) {
+        size_t suffix_len = strlen(key) - (sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_") - 1) - 7;
+        char *suffix = strndup(key + sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_") - 1, suffix_len);
         if (!suffix || !chars_match(suffix, is_upper_addon_suffix_char)) {
             free(suffix);
-            fail("HomeHarbor kernel addon boot env key is invalid");
+            fail("Arch A/B kernel addon boot env key is invalid");
         }
         validate_sha256("kernel addon", value);
         for (char *p = suffix; *p; p++) {
@@ -773,46 +773,46 @@ static void read_boot_env(const char *path) {
 }
 
 static void read_data_env_line(const char *key, const char *value) {
-    if (strcmp(key, "HOMEHARBOR_DATA_UNLOCK_MODE") == 0) {
+    if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_UNLOCK_MODE") == 0) {
         if (strcmp(value, "passphrase") != 0 && strcmp(value, "tpm2") != 0) {
-            fail("HomeHarbor data unlock mode is invalid");
+            fail("Arch A/B data unlock mode is invalid");
         }
         set_string(&state.data_unlock_mode, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_FILESYSTEM") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_FILESYSTEM") == 0) {
         if (strcmp(value, "btrfs") != 0 && strcmp(value, "xfs") != 0 && strcmp(value, "zfs") != 0) {
-            fail("HomeHarbor data file system is invalid");
+            fail("Arch A/B data file system is invalid");
         }
         set_string(&state.data_filesystem, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_RAID_BACKEND") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_RAID_BACKEND") == 0) {
         if (strcmp(value, "filesystem") != 0 && strcmp(value, "mdadm") != 0) {
-            fail("HomeHarbor data RAID backend is invalid");
+            fail("Arch A/B data RAID backend is invalid");
         }
         set_string(&state.data_raid_backend, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_MDADM_NAME") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MDADM_NAME") == 0) {
         if (!chars_match(value, is_logical_char)) {
-            fail("HomeHarbor data mdadm name is invalid");
+            fail("Arch A/B data mdadm name is invalid");
         }
         set_string(&state.data_mdadm_name, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_MDADM_UUID") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MDADM_UUID") == 0) {
         if (!chars_match(value, is_mdadm_uuid_char)) {
-            fail("HomeHarbor data mdadm UUID is invalid");
+            fail("Arch A/B data mdadm UUID is invalid");
         }
         set_string(&state.data_mdadm_uuid, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_DEVICE_COUNT") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_DEVICE_COUNT") == 0) {
         if (!chars_match(value, is_digit_char)) {
-            fail("HomeHarbor data device count is invalid");
+            fail("Arch A/B data device count is invalid");
         }
         state.data_device_count = atoi(value);
-    } else if (strncmp(key, "HOMEHARBOR_DATA_LUKS_UUID_", 26) == 0) {
-        const char *index_text = key + 26;
+    } else if (strncmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_LUKS_UUID_", sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_LUKS_UUID_") - 1) == 0) {
+        const char *index_text = key + sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_LUKS_UUID_") - 1;
         if (!chars_match(index_text, is_digit_char) || !chars_match(value, is_uuid_char)) {
-            fail("HomeHarbor data LUKS UUID is invalid");
+            fail("Arch A/B data LUKS UUID is invalid");
         }
         set_data_device_value(atoi(index_text), "uuid", value);
-    } else if (strncmp(key, "HOMEHARBOR_DATA_MAPPER_", 23) == 0) {
-        const char *index_text = key + 23;
+    } else if (strncmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MAPPER_", sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MAPPER_") - 1) == 0) {
+        const char *index_text = key + sizeof("@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MAPPER_") - 1;
         if (!chars_match(index_text, is_digit_char) || !chars_match(value, is_logical_char)) {
-            fail("HomeHarbor data mapper name is invalid");
+            fail("Arch A/B data mapper name is invalid");
         }
         set_data_device_value(atoi(index_text), "mapper", value);
     }
@@ -822,7 +822,7 @@ static void reset_data_defaults(void) {
     set_string(&state.data_unlock_mode, "");
     set_string(&state.data_filesystem, "btrfs");
     set_string(&state.data_raid_backend, "filesystem");
-    set_string(&state.data_mdadm_name, "homeharbor-data");
+    set_string(&state.data_mdadm_name, "@ARCH_AB_PACKAGE_PREFIX@-data");
     set_string(&state.data_mdadm_uuid, "");
     set_string(&state.data_first_mapper, "");
     state.data_device_count = 0;
@@ -879,7 +879,7 @@ static bool parse_boot_current_payload(const char *payload, BootCurrentPayload *
 
 static char *efi_var_path(const char *name) {
     char *path = NULL;
-    if (asprintf(&path, "/sys/firmware/efi/efivars/%s-" HOMEHARBOR_GUID, name) < 0) {
+    if (asprintf(&path, "/sys/firmware/efi/efivars/%s-" ARCH_AB_GUID, name) < 0) {
         return NULL;
     }
     return path;
@@ -895,7 +895,7 @@ static void ensure_efivarfs(void) {
 
 static char *read_boot_current(void) {
     ensure_efivarfs();
-    char *path = efi_var_path("HomeHarborBootCurrent");
+    char *path = efi_var_path("@ARCH_AB_EFI_VARIABLE_PREFIX@BootCurrent");
     size_t len = 0;
     unsigned char *bytes = read_bytes_skip(path, 4, 96, &len);
     free(path);
@@ -916,7 +916,7 @@ static void apply_boot_current(const char *expected_mode) {
     BootCurrentPayload current;
     if (!payload || !parse_boot_current_payload(payload, &current)) {
         free(payload);
-        fail("HomeHarbor current boot EFI variable is missing or invalid");
+        fail("Arch A/B current boot EFI variable is missing or invalid");
     }
 
     if (strcmp(expected_mode, "normal") == 0 && !current.recovery) {
@@ -929,7 +929,7 @@ static void apply_boot_current(const char *expected_mode) {
         set_string(&state.boot_slot, text);
         snprintf(text, sizeof(text), "%c", root);
         set_string(&state.slot, text);
-        snprintf(text, sizeof(text), "/var/lib/homeharbor/ota/boot_%c.env", boot_lower);
+        snprintf(text, sizeof(text), "/var/lib/@ARCH_AB_PACKAGE_PREFIX@/ota/boot_%c.env", boot_lower);
         set_string(&state.boot_config, text);
         snprintf(text, sizeof(text), "root_%c", root_lower);
         set_string(&state.root_logical, text);
@@ -947,7 +947,7 @@ static void apply_boot_current(const char *expected_mode) {
         set_string(&state.vbmeta_digest, current.vbmeta_digest);
     } else {
         free(payload);
-        fail("HomeHarbor current boot EFI variable is missing or invalid");
+        fail("Arch A/B current boot EFI variable is missing or invalid");
     }
 
     free(payload);
@@ -958,7 +958,7 @@ static bool boot_current_requests_recovery(void) {
     BootCurrentPayload current;
     if (!payload || !parse_boot_current_payload(payload, &current)) {
         free(payload);
-        fail("HomeHarbor current boot EFI variable is missing or invalid");
+        fail("Arch A/B current boot EFI variable is missing or invalid");
     }
     bool recovery = current.recovery;
     free(payload);
@@ -970,16 +970,16 @@ static void validate_boot_env(void) {
           strcmp(state.boot_mode, "legacy") == 0 ||
           strcmp(state.boot_mode, "raw-uki") == 0 ||
           strcmp(state.boot_mode, "secure-boot-raw-uki") == 0)) {
-        fail("HomeHarbor boot mode is invalid");
+        fail("Arch A/B boot mode is invalid");
     }
     if (!(is_empty(state.boot_slot) || strcmp(state.boot_slot, "A") == 0 || strcmp(state.boot_slot, "B") == 0)) {
-        fail("HomeHarbor boot slot is invalid");
+        fail("Arch A/B boot slot is invalid");
     }
     if (!(is_empty(state.slot) || strcmp(state.slot, "A") == 0 || strcmp(state.slot, "B") == 0)) {
-        fail("HomeHarbor root slot is invalid");
+        fail("Arch A/B root slot is invalid");
     }
     if (!chars_match(state.kernel_release, is_kernel_release_char)) {
-        fail("HomeHarbor kernel release is invalid");
+        fail("Arch A/B kernel release is invalid");
     }
     validate_logical("root", state.root_logical);
     validate_logical("modules", state.modules_logical);
@@ -994,9 +994,9 @@ static void read_cmdline_addons(void) {
     for (size_t i = 0; i < state.addon_key_count; i++) {
         char *suffix = addon_suffix(state.addon_keys[i]);
         char *arg = NULL;
-        if (asprintf(&arg, "homeharbor.addon_%s_sha256", suffix) < 0) {
+        if (asprintf(&arg, "@ARCH_AB_KERNEL_PARAMETER_PREFIX@.addon_%s_sha256", suffix) < 0) {
             free(suffix);
-            fail("HomeHarbor kernel addon command line allocation failed");
+            fail("Arch A/B kernel addon command line allocation failed");
         }
         char *sha = cmdline_arg(arg, "");
         if (!is_empty(sha)) {
@@ -1014,7 +1014,7 @@ static void read_cmdline_addons(void) {
 static void record_boot_addons(FILE *file) {
     for (size_t i = 0; i < state.addon_key_count; i++) {
         char *suffix = upper_addon_suffix(state.addon_keys[i]);
-        fprintf(file, "HOMEHARBOR_ADDON_%s_SHA256=%s\n", suffix, get_addon_sha(state.addon_keys[i]));
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDON_%s_SHA256=%s\n", suffix, get_addon_sha(state.addon_keys[i]));
         free(suffix);
     }
 }
@@ -1023,77 +1023,77 @@ static FILE *open_boot_env_file(void) {
     mkdir_p(BOOT_RUN_DIR, 0700);
     struct stat directory;
     if (lstat(BOOT_RUN_DIR, &directory) != 0 || !S_ISDIR(directory.st_mode) || directory.st_uid != 0) {
-        fail("HomeHarbor boot environment directory is not root-owned");
+        fail("Arch A/B boot environment directory is not root-owned");
     }
     if (chmod(BOOT_RUN_DIR, 0700) != 0) {
-        fail("HomeHarbor could not protect the boot environment directory");
+        fail("Arch A/B could not protect the boot environment directory");
     }
 
     int fd = open(BOOT_ENV_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
-        fail("HomeHarbor could not create the protected boot environment");
+        fail("Arch A/B could not create the protected boot environment");
     }
     struct stat file_state;
     if (fstat(fd, &file_state) != 0 || !S_ISREG(file_state.st_mode) || file_state.st_uid != 0 || fchmod(fd, 0600) != 0) {
         close(fd);
-        fail("HomeHarbor boot environment file is not a protected root-owned file");
+        fail("Arch A/B boot environment file is not a protected root-owned file");
     }
 
     FILE *file = fdopen(fd, "w");
     if (!file) {
         close(fd);
-        fail("HomeHarbor could not open the protected boot environment");
+        fail("Arch A/B could not open the protected boot environment");
     }
     return file;
 }
 
 static void finish_boot_env_file(FILE *file) {
     if (fflush(file) != 0 || fsync(fileno(file)) != 0 || fclose(file) != 0) {
-        fail("HomeHarbor could not persist the protected boot environment");
+        fail("Arch A/B could not persist the protected boot environment");
     }
 
     mkdir_p(RUN_DIR, 0755);
     int legacy_fd = open(LEGACY_BOOT_ENV_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (legacy_fd < 0) {
-        fail("HomeHarbor could not create the legacy boot environment mountpoint");
+        fail("Arch A/B could not create the legacy boot environment mountpoint");
     }
     if (fchmod(legacy_fd, 0600) != 0) {
         close(legacy_fd);
-        fail("HomeHarbor could not protect the legacy boot environment mountpoint");
+        fail("Arch A/B could not protect the legacy boot environment mountpoint");
     }
     if (close(legacy_fd) != 0) {
-        fail("HomeHarbor could not close the legacy boot environment mountpoint");
+        fail("Arch A/B could not close the legacy boot environment mountpoint");
     }
     if (mount(BOOT_ENV_PATH, LEGACY_BOOT_ENV_PATH, NULL, MS_BIND, NULL) != 0 ||
         mount(NULL, LEGACY_BOOT_ENV_PATH, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
-        fail("HomeHarbor could not publish the protected boot environment compatibility mount");
+        fail("Arch A/B could not publish the protected boot environment compatibility mount");
     }
 }
 
 static void record_boot_env(void) {
     FILE *file = open_boot_env_file();
-    fprintf(file, "HOMEHARBOR_BOOT_MODE=%s\n", nonempty_or(state.boot_mode, "legacy"));
-    fprintf(file, "HOMEHARBOR_BOOT_CONFIG=%s\n", nonempty_or(state.boot_config, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_MODE=%s\n", nonempty_or(state.boot_mode, "legacy"));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_CONFIG=%s\n", nonempty_or(state.boot_config, ""));
     if (!is_empty(state.boot_slot)) {
-        fprintf(file, "HOMEHARBOR_BOOT_SLOT=%s\n", state.boot_slot);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_SLOT=%s\n", state.boot_slot);
     }
     if (!is_empty(state.slot)) {
-        fprintf(file, "HOMEHARBOR_SLOT=%s\n", state.slot);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_SLOT=%s\n", state.slot);
     }
-    fprintf(file, "HOMEHARBOR_ROOT_LOGICAL=%s\n", state.root_logical);
-    fprintf(file, "HOMEHARBOR_KERNEL_RELEASE=%s\n", state.kernel_release);
-    fprintf(file, "HOMEHARBOR_MODULES_LOGICAL=%s\n", state.modules_logical);
-    fprintf(file, "HOMEHARBOR_FIRMWARE_LOGICAL=%s\n", state.firmware_logical);
-    fprintf(file, "HOMEHARBOR_VBMETA_PARTITION=%s\n", state.vbmeta_partition);
-    fprintf(file, "HOMEHARBOR_VBMETA_DIGEST=%s\n", nonempty_or(state.vbmeta_digest, ""));
-    fprintf(file, "HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.root_digest, ""));
-    fprintf(file, "HOMEHARBOR_MODULES_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.modules_digest, ""));
-    fprintf(file, "HOMEHARBOR_FIRMWARE_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.firmware_digest, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_LOGICAL=%s\n", state.root_logical);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_KERNEL_RELEASE=%s\n", state.kernel_release);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_MODULES_LOGICAL=%s\n", state.modules_logical);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_FIRMWARE_LOGICAL=%s\n", state.firmware_logical);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_PARTITION=%s\n", state.vbmeta_partition);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_DIGEST=%s\n", nonempty_or(state.vbmeta_digest, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.root_digest, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_MODULES_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.modules_digest, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_FIRMWARE_DESCRIPTOR_DIGEST=%s\n", nonempty_or(state.firmware_digest, ""));
     if (!is_empty(state.version)) {
-        fprintf(file, "HOMEHARBOR_VERSION=%s\n", state.version);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_VERSION=%s\n", state.version);
     }
     if (!is_empty(state.addons)) {
-        fprintf(file, "HOMEHARBOR_ADDONS=%s\n", state.addons);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDONS=%s\n", state.addons);
         record_boot_addons(file);
     }
     finish_boot_env_file(file);
@@ -1103,38 +1103,38 @@ static void save_init_state(void) {
     mkdir_p(RUN_DIR, 0755);
     FILE *file = fopen(STATE_PATH, "w");
     if (!file) {
-        fail("HomeHarbor could not record init state");
+        fail("Arch A/B could not record init state");
     }
-    fprintf(file, "HOMEHARBOR_EXTERNAL_MOUNTS=%d\n", state.external_mounts);
-    fprintf(file, "HOMEHARBOR_DATA_MOUNT_REQUESTED=%d\n", state.data_mount_requested);
-    fprintf(file, "HOMEHARBOR_DATA_FILESYSTEM=%s\n", nonempty_or(state.data_filesystem, "btrfs"));
-    fprintf(file, "HOMEHARBOR_DATA_RAID_BACKEND=%s\n", nonempty_or(state.data_raid_backend, "filesystem"));
-    fprintf(file, "HOMEHARBOR_DATA_MDADM_NAME=%s\n", nonempty_or(state.data_mdadm_name, "homeharbor-data"));
-    fprintf(file, "HOMEHARBOR_DATA_FIRST_MAPPER=%s\n", nonempty_or(state.data_first_mapper, ""));
-    fprintf(file, "HOMEHARBOR_BOOT_STATE=%s\n", nonempty_or(state.boot_state, "/dev/disk/by-label/state"));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_EXTERNAL_MOUNTS=%d\n", state.external_mounts);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MOUNT_REQUESTED=%d\n", state.data_mount_requested);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_FILESYSTEM=%s\n", nonempty_or(state.data_filesystem, "btrfs"));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_RAID_BACKEND=%s\n", nonempty_or(state.data_raid_backend, "filesystem"));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MDADM_NAME=%s\n", nonempty_or(state.data_mdadm_name, "@ARCH_AB_PACKAGE_PREFIX@-data"));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_FIRST_MAPPER=%s\n", nonempty_or(state.data_first_mapper, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_STATE=%s\n", nonempty_or(state.boot_state, "/dev/disk/by-label/state"));
     if (!is_empty(state.addons)) {
-        fprintf(file, "HOMEHARBOR_ADDONS=%s\n", state.addons);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDONS=%s\n", state.addons);
         record_boot_addons(file);
     }
     fclose(file);
 }
 
 static void load_init_state_line(const char *key, const char *value) {
-    if (strcmp(key, "HOMEHARBOR_EXTERNAL_MOUNTS") == 0) {
+    if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_EXTERNAL_MOUNTS") == 0) {
         state.external_mounts = atoi(value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_MOUNT_REQUESTED") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MOUNT_REQUESTED") == 0) {
         state.data_mount_requested = atoi(value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_FILESYSTEM") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_FILESYSTEM") == 0) {
         set_string(&state.data_filesystem, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_RAID_BACKEND") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_RAID_BACKEND") == 0) {
         set_string(&state.data_raid_backend, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_MDADM_NAME") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_MDADM_NAME") == 0) {
         set_string(&state.data_mdadm_name, value);
-    } else if (strcmp(key, "HOMEHARBOR_DATA_FIRST_MAPPER") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_DATA_FIRST_MAPPER") == 0) {
         set_string(&state.data_first_mapper, value);
-    } else if (strcmp(key, "HOMEHARBOR_BOOT_STATE") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_STATE") == 0) {
         set_string(&state.boot_state, value);
-    } else if (strcmp(key, "HOMEHARBOR_ADDONS") == 0) {
+    } else if (strcmp(key, "@ARCH_AB_ENVIRONMENT_PREFIX@_ADDONS") == 0) {
         set_string(&state.addons, value);
     } else {
         read_boot_env_line(key, value);
@@ -1155,7 +1155,7 @@ static void delete_efi_var_path(const char *path) {
 }
 
 static unsigned char *consume_efi_data_passphrase(size_t *len) {
-    char *path = efi_var_path("HomeHarborDataPassphrase");
+    char *path = efi_var_path("@ARCH_AB_EFI_VARIABLE_PREFIX@DataPassphrase");
     unsigned char *bytes = read_bytes_skip(path, 4, 0, len);
     if (bytes) {
         delete_efi_var_path(path);
@@ -1166,18 +1166,18 @@ static unsigned char *consume_efi_data_passphrase(size_t *len) {
 
 static void assemble_data_mdadm(void) {
     if (is_empty(state.data_mdadm_uuid)) {
-        fail("HomeHarbor data mdadm UUID is missing");
+        fail("Arch A/B data mdadm UUID is missing");
     }
     mkdir_p("/dev/md", 0755);
     char array_path[256];
     char uuid_arg[512];
-    snprintf(array_path, sizeof(array_path), "/dev/md/%s", nonempty_or(state.data_mdadm_name, "homeharbor-data"));
+    snprintf(array_path, sizeof(array_path), "/dev/md/%s", nonempty_or(state.data_mdadm_name, "@ARCH_AB_PACKAGE_PREFIX@-data"));
     snprintf(uuid_arg, sizeof(uuid_arg), "--uuid=%s", state.data_mdadm_uuid);
 
     size_t argc = 5 + (size_t)state.data_device_count + 1;
     const char **argv = calloc(argc, sizeof(char *));
     if (!argv) {
-        fail("HomeHarbor mdadm argument allocation failed");
+        fail("Arch A/B mdadm argument allocation failed");
     }
     size_t pos = 0;
     argv[pos++] = "mdadm";
@@ -1188,24 +1188,24 @@ static void assemble_data_mdadm(void) {
     char **mapper_paths = calloc((size_t)state.data_device_count, sizeof(char *));
     if (!mapper_paths) {
         free(argv);
-        fail("HomeHarbor mdadm mapper allocation failed");
+        fail("Arch A/B mdadm mapper allocation failed");
     }
     for (int i = 0; i < state.data_device_count; i++) {
         const char *mapper = i < (int)state.data_device_capacity ? state.data_devices[i].mapper : NULL;
         if (is_empty(mapper)) {
-            fail("HomeHarbor data mapper is missing");
+            fail("Arch A/B data mapper is missing");
         }
         if (asprintf(&mapper_paths[i], "/dev/mapper/%s", mapper) < 0) {
-            fail("HomeHarbor mdadm mapper allocation failed");
+            fail("Arch A/B mdadm mapper allocation failed");
         }
         if (!is_block_device(mapper_paths[i])) {
-            fail("HomeHarbor data mapper device not found: %s", mapper);
+            fail("Arch A/B data mapper device not found: %s", mapper);
         }
         argv[pos++] = mapper_paths[i];
     }
     argv[pos] = NULL;
     if (run_status(argv) != 0) {
-        fail("HomeHarbor mdadm data assembly failed");
+        fail("Arch A/B mdadm data assembly failed");
     }
     for (int i = 0; i < state.data_device_count; i++) {
         free(mapper_paths[i]);
@@ -1222,14 +1222,14 @@ static void open_data_storage(void) {
         return;
     }
 
-    const char *data_mount = "/run/homeharbor-data-state";
+    const char *data_mount = "/run/@ARCH_AB_PACKAGE_PREFIX@-data-state";
     mkdir_p(data_mount, 0755);
     const char *mount_argv[] = {"mount", "-o", "ro", statedev, data_mount, NULL};
     if (run_status(mount_argv) != 0) {
         free(statedev);
         return;
     }
-    char *data_env = boot_env_path("/var/lib/homeharbor/storage/boot-unlock.env", data_mount);
+    char *data_env = boot_env_path("/var/lib/@ARCH_AB_PACKAGE_PREFIX@/storage/boot-unlock.env", data_mount);
     if (!data_env || !file_exists(data_env)) {
         const char *umount_argv[] = {"umount", data_mount, NULL};
         (void)run_status(umount_argv);
@@ -1252,7 +1252,7 @@ static void open_data_storage(void) {
         size_t passphrase_len = 0;
         unsigned char *passphrase = consume_efi_data_passphrase(&passphrase_len);
         if (passphrase && passphrase_len > 0) {
-            passphrase_file = xstrdup("/run/homeharbor-data-passphrase.key");
+            passphrase_file = xstrdup("/run/@ARCH_AB_PACKAGE_PREFIX@-data-passphrase.key");
             write_file_bytes(passphrase_file, passphrase, passphrase_len, 0600);
         }
         free(passphrase);
@@ -1262,10 +1262,10 @@ static void open_data_storage(void) {
         const char *luks_uuid = i < (int)state.data_device_capacity ? state.data_devices[i].luks_uuid : NULL;
         const char *mapper = i < (int)state.data_device_capacity ? state.data_devices[i].mapper : NULL;
         if (is_empty(luks_uuid)) {
-            fail("HomeHarbor data LUKS UUID is missing");
+            fail("Arch A/B data LUKS UUID is missing");
         }
         if (is_empty(mapper)) {
-            fail("HomeHarbor data mapper is missing");
+            fail("Arch A/B data mapper is missing");
         }
         char mapper_path[256];
         snprintf(mapper_path, sizeof(mapper_path), "/dev/mapper/%s", mapper);
@@ -1277,7 +1277,7 @@ static void open_data_storage(void) {
         char *source = resolve_device(source_link, 10);
         if (!is_block_device(source)) {
             free(source);
-            fail("HomeHarbor data LUKS device not found: %s", luks_uuid);
+            fail("Arch A/B data LUKS device not found: %s", luks_uuid);
         }
         int ok = 0;
         if (strcmp(nonempty_or(state.data_unlock_mode, ""), "tpm2") == 0) {
@@ -1286,21 +1286,21 @@ static void open_data_storage(void) {
             ok = run_status(token_argv) == 0 || run_status(fallback_argv) == 0;
             if (!ok) {
                 free(source);
-                fail("HomeHarbor TPM2 data unlock failed");
+                fail("Arch A/B TPM2 data unlock failed");
             }
         } else if (passphrase_file) {
             const char *argv[] = {"cryptsetup", "open", "--key-file", passphrase_file, source, mapper, NULL};
             ok = run_status(argv) == 0;
             if (!ok) {
                 free(source);
-                fail("HomeHarbor data passphrase unlock failed");
+                fail("Arch A/B data passphrase unlock failed");
             }
         } else {
             const char *argv[] = {"cryptsetup", "open", source, mapper, NULL};
             ok = run_status(argv) == 0;
             if (!ok) {
                 free(source);
-                fail("HomeHarbor data passphrase unlock failed");
+                fail("Arch A/B data passphrase unlock failed");
             }
         }
         free(source);
@@ -1322,14 +1322,14 @@ static void append_format(char **buffer, size_t *length, const char *format, ...
     va_start(args, format);
     if (vasprintf(&line, format, args) < 0) {
         va_end(args);
-        fail("HomeHarbor string allocation failed");
+        fail("Arch A/B string allocation failed");
     }
     va_end(args);
     size_t line_len = strlen(line);
     char *next = realloc(*buffer, *length + line_len + 1);
     if (!next) {
         free(line);
-        fail("HomeHarbor string allocation failed");
+        fail("Arch A/B string allocation failed");
     }
     memcpy(next + *length, line, line_len + 1);
     *buffer = next;
@@ -1339,7 +1339,7 @@ static void append_format(char **buffer, size_t *length, const char *format, ...
 
 static char *super_table(const char *superdev, const char *logical) {
     const char *argv[] = {"lpdump", superdev, NULL};
-    char *output = run_capture_required(argv, "HomeHarbor lpdump failed");
+    char *output = run_capture_required(argv, "Arch A/B lpdump failed");
     char *table = NULL;
     size_t table_len = 0;
     bool found = false;
@@ -1392,17 +1392,17 @@ static char *super_table(const char *superdev, const char *logical) {
         if (end < start) {
             free(output);
             free(table);
-            fail("homeharbor super map: extent ends before it starts for %s: %s", logical, trimmed);
+            fail("@ARCH_AB_PACKAGE_PREFIX@ super map: extent ends before it starts for %s: %s", logical, trimmed);
         }
         if (count == 0 && start != 0) {
             free(output);
             free(table);
-            fail("homeharbor super map: first extent for %s does not start at sector 0", logical);
+            fail("@ARCH_AB_PACKAGE_PREFIX@ super map: first extent for %s does not start at sector 0", logical);
         }
         if (count > 0 && start != next_sector) {
             free(output);
             free(table);
-            fail("homeharbor super map: extents for %s are not contiguous", logical);
+            fail("@ARCH_AB_PACKAGE_PREFIX@ super map: extents for %s are not contiguous", logical);
         }
         append_format(&table, &table_len, "%lld %lld linear %s %lld\n", start, end - start + 1, superdev, physical);
         next_sector = end + 1;
@@ -1411,11 +1411,11 @@ static char *super_table(const char *superdev, const char *logical) {
     free(output);
     if (!found) {
         free(table);
-        fail("homeharbor super map: logical partition not found: %s", logical);
+        fail("@ARCH_AB_PACKAGE_PREFIX@ super map: logical partition not found: %s", logical);
     }
     if (count == 0) {
         free(table);
-        fail("homeharbor super map: logical partition has no linear extents: %s", logical);
+        fail("@ARCH_AB_PACKAGE_PREFIX@ super map: logical partition has no linear extents: %s", logical);
     }
     return table;
 }
@@ -1447,7 +1447,7 @@ static void super_create(const char *mapper_name, const char *superdev, const ch
     }
     free(table);
     if (exit_code != 0) {
-        fail("HomeHarbor logical partition map failed: %s", logical);
+        fail("Arch A/B logical partition map failed: %s", logical);
     }
     char mapper_path[256];
     snprintf(mapper_path, sizeof(mapper_path), "/dev/mapper/%s", mapper_name);
@@ -1457,7 +1457,7 @@ static void super_create(const char *mapper_name, const char *superdev, const ch
         }
         sleep(1);
     }
-    fail("homeharbor super map: mapper device did not appear: %s", mapper_path);
+    fail("@ARCH_AB_PACKAGE_PREFIX@ super map: mapper device did not appear: %s", mapper_path);
 }
 
 static void parse_descriptor_line(VerityDescriptor *descriptor, const char *key, const char *value) {
@@ -1495,7 +1495,7 @@ static VerityDescriptor parse_descriptor_output(char *output) {
         is_empty(descriptor.hash_block_size) || is_empty(descriptor.data_blocks) ||
         is_empty(descriptor.tree_offset) || is_empty(descriptor.salt) ||
         is_empty(descriptor.root_digest) || is_empty(descriptor.vbmeta_digest)) {
-        fail("HomeHarbor AVB descriptor output is incomplete");
+        fail("Arch A/B AVB descriptor output is incomplete");
     }
     return descriptor;
 }
@@ -1513,7 +1513,7 @@ static void free_descriptor(VerityDescriptor *descriptor) {
 }
 
 static VerityDescriptor avb_descriptor(const char *vbmeta, const char *partition, const char *expected_digest, const char *message) {
-    const char *argv[] = {"/usr/lib/homeharbor/homeharbor-avb", "descriptor", vbmeta, partition, nonempty_or(expected_digest, ""), NULL};
+    const char *argv[] = {"/usr/lib/@ARCH_AB_PACKAGE_PREFIX@/@ARCH_AB_PACKAGE_PREFIX@-avb", "descriptor", vbmeta, partition, nonempty_or(expected_digest, ""), NULL};
     char *output = run_capture_required(argv, message);
     VerityDescriptor descriptor = parse_descriptor_output(output);
     free(output);
@@ -1550,7 +1550,7 @@ static void verity_open(const char *label, const char *data_device, const char *
         NULL
     };
     if (run_status(argv) != 0) {
-        fail("HomeHarbor %s dm-verity open failed", label);
+        fail("Arch A/B %s dm-verity open failed", label);
     }
 }
 
@@ -1558,7 +1558,7 @@ static void open_super_verity(const char *label, const char *logical, const char
     dm_remove(target);
     dm_remove(linear);
     super_create(linear, superdev, logical, true);
-    VerityDescriptor descriptor = avb_descriptor(vbmeta, label, state.vbmeta_digest, "HomeHarbor AVB descriptor lookup failed");
+    VerityDescriptor descriptor = avb_descriptor(vbmeta, label, state.vbmeta_digest, "Arch A/B AVB descriptor lookup failed");
     set_string(&state.vbmeta_digest, descriptor.vbmeta_digest);
     if (strcmp(label, "root") == 0) {
         set_string(&state.root_digest, descriptor.root_digest);
@@ -1583,21 +1583,21 @@ static void parse_verity_arg(const char *label, const char *arg, VerityDescripto
     }
     if (count != 7 || strtok_r(NULL, ":", &save) != NULL) {
         free(copy);
-        fail("HomeHarbor %s verity geometry is invalid", label);
+        fail("Arch A/B %s verity geometry is invalid", label);
     }
     if (strcmp(parts[0], "sha256") != 0 && strcmp(parts[0], "sha1") != 0) {
         free(copy);
-        fail("HomeHarbor %s verity hash algorithm is invalid", label);
+        fail("Arch A/B %s verity hash algorithm is invalid", label);
     }
     for (int i = 1; i <= 4; i++) {
         if (!chars_match(parts[i], is_digit_char)) {
             free(copy);
-            fail("HomeHarbor %s verity geometry is invalid", label);
+            fail("Arch A/B %s verity geometry is invalid", label);
         }
     }
     if (!chars_match(parts[5], is_hex_char) || !chars_match(parts[6], is_hex_char)) {
         free(copy);
-        fail("HomeHarbor %s verity digest is invalid", label);
+        fail("Arch A/B %s verity digest is invalid", label);
     }
     set_string(&descriptor->hash_algorithm, parts[0]);
     set_string(&descriptor->data_block_size, parts[1]);
@@ -1656,20 +1656,20 @@ static const char *slot_verity_arg(const char *label, const char *logical) {
 
 static void record_recovery_boot_env(const char *slot_label, const char *vbmeta_digest, const char *root_digest) {
     FILE *file = open_boot_env_file();
-    fprintf(file, "HOMEHARBOR_BOOT_SLOT=RECOVERY\n");
-    fprintf(file, "HOMEHARBOR_SLOT=RECOVERY\n");
-    fprintf(file, "HOMEHARBOR_RECOVERY_SLOT=%s\n", nonempty_or(state.recovery_slot, ""));
-    fprintf(file, "HOMEHARBOR_ROOT_LOGICAL=recovery_%s\n", slot_label);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_BOOT_SLOT=RECOVERY\n");
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_SLOT=RECOVERY\n");
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_RECOVERY_SLOT=%s\n", nonempty_or(state.recovery_slot, ""));
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_LOGICAL=recovery_%s\n", slot_label);
     if (vbmeta_digest) {
-        fprintf(file, "HOMEHARBOR_VBMETA_PARTITION=vbmeta_%s\n", slot_label);
-        fprintf(file, "HOMEHARBOR_VBMETA_DIGEST=%s\n", vbmeta_digest);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_PARTITION=vbmeta_%s\n", slot_label);
+        fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_VBMETA_DIGEST=%s\n", vbmeta_digest);
     }
-    fprintf(file, "HOMEHARBOR_ROOT_DESCRIPTOR_DIGEST=%s\n", root_digest);
+    fprintf(file, "@ARCH_AB_ENVIRONMENT_PREFIX@_ROOT_DESCRIPTOR_DIGEST=%s\n", root_digest);
     finish_boot_env_file(file);
 }
 
 static void open_recovery_verity(void) {
-    char *slot_arg = cmdline_arg("homeharbor.recovery_slot", "");
+    char *slot_arg = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_slot", "");
     if (!is_empty(slot_arg)) {
         set_string(&state.recovery_slot, slot_arg);
     } else {
@@ -1683,14 +1683,14 @@ static void open_recovery_verity(void) {
     snprintf(default_root, sizeof(default_root), "/dev/disk/by-partlabel/recovery_%s", slot_label);
     snprintf(default_vbmeta, sizeof(default_vbmeta), "/dev/disk/by-partlabel/vbmeta_%s", slot_label);
 
-    char *recovery_root = cmdline_arg("homeharbor.recovery_root", default_root);
-    char *recovery_verity = cmdline_arg("homeharbor.recovery_verity", "");
-    char *recovery_a_verity = cmdline_arg("homeharbor.recovery_a_verity", "");
-    char *recovery_b_verity = cmdline_arg("homeharbor.recovery_b_verity", "");
-    char *recovery_vbmeta = cmdline_arg("homeharbor.recovery_vbmeta", default_vbmeta);
-    char *recovery_vbmeta_digest = cmdline_arg("homeharbor.recovery_vbmeta_digest", "");
-    char *recovery_vbmeta_a_digest = cmdline_arg("homeharbor.recovery_vbmeta_a_digest", "");
-    char *recovery_vbmeta_b_digest = cmdline_arg("homeharbor.recovery_vbmeta_b_digest", "");
+    char *recovery_root = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_root", default_root);
+    char *recovery_verity = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_verity", "");
+    char *recovery_a_verity = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_a_verity", "");
+    char *recovery_b_verity = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_b_verity", "");
+    char *recovery_vbmeta = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_vbmeta", default_vbmeta);
+    char *recovery_vbmeta_digest = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_vbmeta_digest", "");
+    char *recovery_vbmeta_a_digest = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_vbmeta_a_digest", "");
+    char *recovery_vbmeta_b_digest = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery_vbmeta_b_digest", "");
 
     const char *recovery_verity_arg = recovery_verity;
     if (is_empty(recovery_verity_arg)) {
@@ -1712,29 +1712,29 @@ static void open_recovery_verity(void) {
 
     char *recovery_rootdev = resolve_device(recovery_root, 10);
     if (!is_block_device(recovery_rootdev)) {
-        fail("HomeHarbor recovery root device not found: %s", recovery_root);
+        fail("Arch A/B recovery root device not found: %s", recovery_root);
     }
     if (!is_empty(recovery_verity_arg)) {
-        open_block_verity_arg("recovery", recovery_rootdev, "homeharbor-recovery-root", recovery_verity_arg);
+        open_block_verity_arg("recovery", recovery_rootdev, "@ARCH_AB_PACKAGE_PREFIX@-recovery-root", recovery_verity_arg);
         record_recovery_boot_env(slot_label, NULL, state.recovery_digest);
-        write_text(ROOT_PATH, "/dev/mapper/homeharbor-recovery-root\n", 0644);
+        write_text(ROOT_PATH, "/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-recovery-root\n", 0644);
         goto done;
     }
 
     char *recovery_vbmetadev = resolve_device(recovery_vbmeta, 10);
     if (!is_block_device(recovery_vbmetadev)) {
-        fail("HomeHarbor recovery vbmeta device not found: %s", recovery_vbmeta);
+        fail("Arch A/B recovery vbmeta device not found: %s", recovery_vbmeta);
     }
     validate_sha256("recovery vbmeta", recovery_vbmeta_digest);
-    dm_remove("homeharbor-recovery-root");
+    dm_remove("@ARCH_AB_PACKAGE_PREFIX@-recovery-root");
     VerityDescriptor descriptor = avb_descriptor(
         recovery_vbmetadev,
         "recovery",
         recovery_vbmeta_digest,
-        "HomeHarbor recovery AVB descriptor lookup failed");
-    verity_open("recovery", recovery_rootdev, "homeharbor-recovery-root", &descriptor);
+        "Arch A/B recovery AVB descriptor lookup failed");
+    verity_open("recovery", recovery_rootdev, "@ARCH_AB_PACKAGE_PREFIX@-recovery-root", &descriptor);
     record_recovery_boot_env(slot_label, descriptor.vbmeta_digest, descriptor.root_digest);
-    write_text(ROOT_PATH, "/dev/mapper/homeharbor-recovery-root\n", 0644);
+    write_text(ROOT_PATH, "/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-recovery-root\n", 0644);
     free_descriptor(&descriptor);
     free(recovery_vbmetadev);
 
@@ -1752,53 +1752,53 @@ done:
 }
 
 static void initialize_hook_state(void) {
-    set_string(&state.super, cmdline_arg("homeharbor.super", "/dev/disk/by-partlabel/super"));
-    set_string(&state.boot_state, cmdline_arg("homeharbor.boot_state", "/dev/disk/by-label/state"));
-    set_string(&state.boot_mode, cmdline_arg("homeharbor.boot_mode", "legacy"));
-    set_string(&state.boot_slot, cmdline_arg("homeharbor.boot_slot", ""));
-    set_string(&state.boot_config, cmdline_arg("homeharbor.boot_config", "/var/lib/homeharbor/ota/boot_a.env"));
-    set_string(&state.root_logical, cmdline_arg("homeharbor.root_logical", ""));
-    set_string(&state.modules_logical, cmdline_arg("homeharbor.modules_logical", ""));
-    set_string(&state.firmware_logical, cmdline_arg("homeharbor.firmware_logical", ""));
-    set_string(&state.vbmeta_partition, cmdline_arg("homeharbor.vbmeta_partition", ""));
-    set_string(&state.vbmeta_digest, cmdline_arg("homeharbor.vbmeta_digest", ""));
-    set_string(&state.vbmeta_a_digest, cmdline_arg("homeharbor.vbmeta_a_digest", ""));
-    set_string(&state.vbmeta_b_digest, cmdline_arg("homeharbor.vbmeta_b_digest", ""));
-    set_string(&state.modules_a_verity, cmdline_arg("homeharbor.modules_a_verity", ""));
-    set_string(&state.modules_b_verity, cmdline_arg("homeharbor.modules_b_verity", ""));
-    set_string(&state.firmware_a_verity, cmdline_arg("homeharbor.firmware_a_verity", ""));
-    set_string(&state.firmware_b_verity, cmdline_arg("homeharbor.firmware_b_verity", ""));
-    set_string(&state.slot, cmdline_arg("homeharbor.slot", ""));
-    set_string(&state.kernel_release, cmdline_arg("homeharbor.kernel_release", ""));
-    set_string(&state.version, cmdline_arg("homeharbor.version", ""));
-    set_string(&state.addons, cmdline_arg("homeharbor.addons", ""));
+    set_string(&state.super, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.super", "/dev/disk/by-partlabel/super"));
+    set_string(&state.boot_state, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_state", "/dev/disk/by-label/state"));
+    set_string(&state.boot_mode, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_mode", "legacy"));
+    set_string(&state.boot_slot, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_slot", ""));
+    set_string(&state.boot_config, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_config", "/var/lib/@ARCH_AB_PACKAGE_PREFIX@/ota/boot_a.env"));
+    set_string(&state.root_logical, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.root_logical", ""));
+    set_string(&state.modules_logical, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.modules_logical", ""));
+    set_string(&state.firmware_logical, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.firmware_logical", ""));
+    set_string(&state.vbmeta_partition, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.vbmeta_partition", ""));
+    set_string(&state.vbmeta_digest, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.vbmeta_digest", ""));
+    set_string(&state.vbmeta_a_digest, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.vbmeta_a_digest", ""));
+    set_string(&state.vbmeta_b_digest, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.vbmeta_b_digest", ""));
+    set_string(&state.modules_a_verity, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.modules_a_verity", ""));
+    set_string(&state.modules_b_verity, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.modules_b_verity", ""));
+    set_string(&state.firmware_a_verity, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.firmware_a_verity", ""));
+    set_string(&state.firmware_b_verity, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.firmware_b_verity", ""));
+    set_string(&state.slot, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.slot", ""));
+    set_string(&state.kernel_release, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.kernel_release", ""));
+    set_string(&state.version, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.version", ""));
+    set_string(&state.addons, cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.addons", ""));
     reset_data_defaults();
 }
 
 static void run_hook(void) {
     initialize_hook_state();
-    char *rd_verity = cmdline_arg("rd.homeharbor.verity", "1");
+    char *rd_verity = cmdline_arg("rd.@ARCH_AB_KERNEL_PARAMETER_PREFIX@.verity", "1");
     if (strcmp(rd_verity, "0") == 0) {
         free(rd_verity);
         return;
     }
     free(rd_verity);
 
-    char *recovery = cmdline_arg("homeharbor.recovery", "0");
+    char *recovery = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.recovery", "0");
     if (strcmp(recovery, "1") == 0) {
         free(recovery);
-        printf(":: opening HomeHarbor recovery root\n");
+        printf(":: opening Arch A/B recovery root\n");
         open_recovery_verity();
         save_init_state();
         return;
     }
     free(recovery);
 
-    char *boot_generic = cmdline_arg("homeharbor.boot_generic", "0");
+    char *boot_generic = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.boot_generic", "0");
     if (strcmp(boot_generic, "1") == 0) {
         if (boot_current_requests_recovery()) {
             free(boot_generic);
-            printf(":: opening HomeHarbor recovery root from signed generic UKI geometry\n");
+            printf(":: opening Arch A/B recovery root from signed generic UKI geometry\n");
             open_recovery_verity();
             save_init_state();
             return;
@@ -1827,24 +1827,24 @@ static void run_hook(void) {
     if (need_boot_env) {
         if (strcmp(nonempty_or(state.boot_mode, ""), "raw-uki") == 0 ||
             strcmp(nonempty_or(state.boot_mode, ""), "secure-boot-raw-uki") == 0) {
-            fail("HomeHarbor sealed boot cmdline is incomplete");
+            fail("Arch A/B sealed boot cmdline is incomplete");
         }
         char *statedev = resolve_device(nonempty_or(state.boot_state, "/dev/disk/by-label/state"), 10);
         if (!is_block_device(statedev)) {
-            fail("HomeHarbor boot state device not found: %s", state.boot_state);
+            fail("Arch A/B boot state device not found: %s", state.boot_state);
         }
-        const char *boot_mount = "/run/homeharbor-boot-state";
+        const char *boot_mount = "/run/@ARCH_AB_PACKAGE_PREFIX@-boot-state";
         mkdir_p(boot_mount, 0755);
         const char *mount_argv[] = {"mount", "-o", "ro", statedev, boot_mount, NULL};
         if (run_status(mount_argv) != 0) {
-            fail("HomeHarbor boot state mount failed");
+            fail("Arch A/B boot state mount failed");
         }
         char *env_path = boot_env_path(nonempty_or(state.boot_config, ""), boot_mount);
         if (!env_path) {
-            fail("HomeHarbor boot env path is invalid");
+            fail("Arch A/B boot env path is invalid");
         }
         if (!file_exists(env_path)) {
-            fail("HomeHarbor boot env not found: %s", state.boot_config);
+            fail("Arch A/B boot env not found: %s", state.boot_config);
         }
         read_boot_env(env_path);
         const char *umount_argv[] = {"umount", boot_mount, NULL};
@@ -1856,38 +1856,38 @@ static void run_hook(void) {
     read_cmdline_addons();
     validate_boot_env();
 
-    printf(":: mapping HomeHarbor verified partitions from Android super\n");
+    printf(":: mapping Arch A/B verified partitions from Android super\n");
     char *superdev = resolve_device(nonempty_or(state.super, "/dev/disk/by-partlabel/super"), 10);
     if (!is_block_device(superdev)) {
-        fail("HomeHarbor super device not found: %s", state.super);
+        fail("Arch A/B super device not found: %s", state.super);
     }
     char default_vbmeta[256];
     snprintf(default_vbmeta, sizeof(default_vbmeta), "/dev/disk/by-partlabel/%s", state.vbmeta_partition);
-    char *vbmeta_arg = cmdline_arg("homeharbor.vbmeta", default_vbmeta);
+    char *vbmeta_arg = cmdline_arg("@ARCH_AB_KERNEL_PARAMETER_PREFIX@.vbmeta", default_vbmeta);
     char *vbmeta_device = resolve_device(vbmeta_arg, 10);
     if (!is_block_device(vbmeta_device)) {
-        fail("HomeHarbor vbmeta device not found: %s", vbmeta_arg);
+        fail("Arch A/B vbmeta device not found: %s", vbmeta_arg);
     }
 
     const char *modules_verity_arg = slot_verity_arg("modules", state.modules_logical);
     const char *firmware_verity_arg = slot_verity_arg("firmware", state.firmware_logical);
-    open_super_verity("root", state.root_logical, "homeharbor-super-root", "homeharbor-root", superdev, vbmeta_device);
+    open_super_verity("root", state.root_logical, "@ARCH_AB_PACKAGE_PREFIX@-super-root", "@ARCH_AB_PACKAGE_PREFIX@-root", superdev, vbmeta_device);
     if (!is_empty(modules_verity_arg)) {
-        open_super_verity_arg("modules", state.modules_logical, "homeharbor-super-modules", "homeharbor-modules", modules_verity_arg, superdev);
+        open_super_verity_arg("modules", state.modules_logical, "@ARCH_AB_PACKAGE_PREFIX@-super-modules", "@ARCH_AB_PACKAGE_PREFIX@-modules", modules_verity_arg, superdev);
     } else {
-        open_super_verity("modules", state.modules_logical, "homeharbor-super-modules", "homeharbor-modules", superdev, vbmeta_device);
+        open_super_verity("modules", state.modules_logical, "@ARCH_AB_PACKAGE_PREFIX@-super-modules", "@ARCH_AB_PACKAGE_PREFIX@-modules", superdev, vbmeta_device);
     }
     if (!is_empty(firmware_verity_arg)) {
-        open_super_verity_arg("firmware", state.firmware_logical, "homeharbor-super-firmware", "homeharbor-firmware", firmware_verity_arg, superdev);
+        open_super_verity_arg("firmware", state.firmware_logical, "@ARCH_AB_PACKAGE_PREFIX@-super-firmware", "@ARCH_AB_PACKAGE_PREFIX@-firmware", firmware_verity_arg, superdev);
     } else {
-        open_super_verity("firmware", state.firmware_logical, "homeharbor-super-firmware", "homeharbor-firmware", superdev, vbmeta_device);
+        open_super_verity("firmware", state.firmware_logical, "@ARCH_AB_PACKAGE_PREFIX@-super-firmware", "@ARCH_AB_PACKAGE_PREFIX@-firmware", superdev, vbmeta_device);
     }
     open_data_storage();
 
     state.external_mounts = 1;
     record_boot_env();
     save_init_state();
-    write_text(ROOT_PATH, "/dev/mapper/homeharbor-root\n", 0644);
+    write_text(ROOT_PATH, "/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-root\n", 0644);
 
     free(vbmeta_device);
     free(vbmeta_arg);
@@ -1896,13 +1896,13 @@ static void run_hook(void) {
 
 static void append_lowerdir(char **lowerdirs, const char *path) {
     if (strchr(path, ':')) {
-        fail("HomeHarbor overlay lowerdir path contains ':'");
+        fail("Arch A/B overlay lowerdir path contains ':'");
     }
     char *next = NULL;
     if (is_empty(*lowerdirs)) {
         next = xstrdup(path);
     } else if (asprintf(&next, "%s:%s", *lowerdirs, path) < 0) {
-        fail("HomeHarbor overlay lowerdir allocation failed");
+        fail("Arch A/B overlay lowerdir allocation failed");
     }
     free(*lowerdirs);
     *lowerdirs = next;
@@ -1910,7 +1910,7 @@ static void append_lowerdir(char **lowerdirs, const char *path) {
 
 static char *sha256sum_file(const char *path) {
     const char *argv[] = {"sha256sum", path, NULL};
-    char *output = run_capture_required(argv, "HomeHarbor kernel addon hash check failed");
+    char *output = run_capture_required(argv, "Arch A/B kernel addon hash check failed");
     char *space = strpbrk(output, " \t\r\n");
     if (space) {
         *space = '\0';
@@ -1924,33 +1924,33 @@ static void mount_kernel_addon(const char *addon, char **lowerdirs) {
     snprintf(label, sizeof(label), "kernel addon %s", addon);
     validate_sha256(label, sha);
     char image[512];
-    snprintf(image, sizeof(image), "/run/homeharbor-addon-state/lib/homeharbor/ota/addons/store/%s.erofs", sha);
+    snprintf(image, sizeof(image), "/run/@ARCH_AB_PACKAGE_PREFIX@-addon-state/lib/@ARCH_AB_PACKAGE_PREFIX@/ota/addons/store/%s.erofs", sha);
     if (!file_exists(image)) {
-        fail("HomeHarbor kernel addon image is missing: %s", addon);
+        fail("Arch A/B kernel addon image is missing: %s", addon);
     }
     char *actual = sha256sum_file(image);
     if (strcmp(actual, sha) != 0) {
         free(actual);
-        fail("HomeHarbor kernel addon image hash mismatch: %s", addon);
+        fail("Arch A/B kernel addon image hash mismatch: %s", addon);
     }
     free(actual);
 
     char mount_dir[512];
-    snprintf(mount_dir, sizeof(mount_dir), "/run/homeharbor-kernel-addons/%s", addon);
+    snprintf(mount_dir, sizeof(mount_dir), "/run/@ARCH_AB_PACKAGE_PREFIX@-kernel-addons/%s", addon);
     remove_tree(mount_dir);
     mkdir_p(mount_dir, 0755);
     const char *argv[] = {"mount", "-o", "ro,loop", "-t", "erofs", image, mount_dir, NULL};
     if (run_status(argv) != 0) {
-        fail("HomeHarbor kernel addon mount failed: %s", addon);
+        fail("Arch A/B kernel addon mount failed: %s", addon);
     }
     char *addon_usr = NULL;
     if (asprintf(&addon_usr, "%s/usr", mount_dir) < 0) {
-        fail("HomeHarbor kernel addon path allocation failed");
+        fail("Arch A/B kernel addon path allocation failed");
     }
     struct stat st;
     if (stat(addon_usr, &st) != 0 || !S_ISDIR(st.st_mode)) {
         free(addon_usr);
-        fail("HomeHarbor kernel addon does not contain /usr: %s", addon);
+        fail("Arch A/B kernel addon does not contain /usr: %s", addon);
     }
     append_lowerdir(lowerdirs, addon_usr);
     free(addon_usr);
@@ -1965,14 +1965,14 @@ static char *mount_kernel_addons(void) {
     validate_addons();
     char *statedev = resolve_device(nonempty_or(state.boot_state, "/dev/disk/by-label/state"), 10);
     if (!is_block_device(statedev)) {
-        fail("HomeHarbor addon state device not found: %s", state.boot_state);
+        fail("Arch A/B addon state device not found: %s", state.boot_state);
     }
-    const char *mount_dir = "/run/homeharbor-addon-state";
+    const char *mount_dir = "/run/@ARCH_AB_PACKAGE_PREFIX@-addon-state";
     remove_tree(mount_dir);
     mkdir_p(mount_dir, 0755);
     const char *argv[] = {"mount", "-o", "ro", statedev, mount_dir, NULL};
     if (run_status(argv) != 0) {
-        fail("HomeHarbor addon state mount failed");
+        fail("Arch A/B addon state mount failed");
     }
     for (size_t i = 0; i < state.addon_key_count; i++) {
         mount_kernel_addon(state.addon_keys[i], &lowerdirs);
@@ -1988,19 +1988,19 @@ static void mount_usr_overlay(void) {
         return;
     }
     append_lowerdir(&lowerdirs, "/new_root/usr");
-    const char *overlay_mount = "/run/homeharbor-usr-overlay";
+    const char *overlay_mount = "/run/@ARCH_AB_PACKAGE_PREFIX@-usr-overlay";
     remove_tree(overlay_mount);
     mkdir_p(overlay_mount, 0755);
     char *option = NULL;
     if (asprintf(&option, "lowerdir=%s", lowerdirs) < 0) {
         free(lowerdirs);
-        fail("HomeHarbor /usr overlay option allocation failed");
+        fail("Arch A/B /usr overlay option allocation failed");
     }
     const char *mount_argv[] = {"mount", "-t", "overlay", "overlay", "-o", option, overlay_mount, NULL};
     if (run_status(mount_argv) != 0) {
         free(option);
         free(lowerdirs);
-        fail("HomeHarbor /usr overlay mount failed");
+        fail("Arch A/B /usr overlay mount failed");
     }
     const char *move_argv[] = {"mount", "--move", overlay_mount, "/new_root/usr", NULL};
     if (run_status(move_argv) != 0) {
@@ -2008,7 +2008,7 @@ static void mount_usr_overlay(void) {
         (void)run_status(umount_argv);
         free(option);
         free(lowerdirs);
-        fail("HomeHarbor /usr overlay move failed");
+        fail("Arch A/B /usr overlay move failed");
     }
     free(option);
     free(lowerdirs);
@@ -2024,39 +2024,39 @@ static void run_latehook(void) {
 
     if (state.data_mount_requested == 1 && !is_empty(state.data_first_mapper) &&
         strcmp(nonempty_or(state.data_filesystem, "btrfs"), "zfs") != 0) {
-        mkdir_p("/new_root/homeharbor-data", 0755);
+        mkdir_p("/new_root/@ARCH_AB_PACKAGE_PREFIX@-data", 0755);
         const char *options = strcmp(nonempty_or(state.data_filesystem, "btrfs"), "btrfs") == 0
             ? "noatime,compress=zstd"
             : "noatime";
         char source[256];
         if (strcmp(nonempty_or(state.data_raid_backend, "filesystem"), "mdadm") == 0) {
-            snprintf(source, sizeof(source), "/dev/md/%s", nonempty_or(state.data_mdadm_name, "homeharbor-data"));
+            snprintf(source, sizeof(source), "/dev/md/%s", nonempty_or(state.data_mdadm_name, "@ARCH_AB_PACKAGE_PREFIX@-data"));
         } else {
             snprintf(source, sizeof(source), "/dev/mapper/%s", state.data_first_mapper);
         }
         if (!is_block_device(source)) {
-            fail("HomeHarbor data mount source is missing");
+            fail("Arch A/B data mount source is missing");
         }
-        const char *argv[] = {"mount", "-t", nonempty_or(state.data_filesystem, "btrfs"), "-o", options, source, "/new_root/homeharbor-data", NULL};
+        const char *argv[] = {"mount", "-t", nonempty_or(state.data_filesystem, "btrfs"), "-o", options, source, "/new_root/@ARCH_AB_PACKAGE_PREFIX@-data", NULL};
         if (run_status(argv) != 0) {
-            fail("HomeHarbor data mount failed");
+            fail("Arch A/B data mount failed");
         }
     }
 
     mount_usr_overlay();
-    const char *modules_argv[] = {"mount", "-o", "ro", "-t", "erofs", "/dev/mapper/homeharbor-modules", "/new_root/usr/lib/modules", NULL};
+    const char *modules_argv[] = {"mount", "-o", "ro", "-t", "erofs", "/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-modules", "/new_root/usr/lib/modules", NULL};
     if (run_status(modules_argv) != 0) {
-        fail("HomeHarbor modules mount failed");
+        fail("Arch A/B modules mount failed");
     }
-    const char *firmware_argv[] = {"mount", "-o", "ro", "-t", "erofs", "/dev/mapper/homeharbor-firmware", "/new_root/usr/lib/firmware", NULL};
+    const char *firmware_argv[] = {"mount", "-o", "ro", "-t", "erofs", "/dev/mapper/@ARCH_AB_PACKAGE_PREFIX@-firmware", "/new_root/usr/lib/firmware", NULL};
     if (run_status(firmware_argv) != 0) {
-        fail("HomeHarbor firmware mount failed");
+        fail("Arch A/B firmware mount failed");
     }
 }
 
 int main(int argc, char **argv) {
     if (argc != 2) {
-        fprintf(stderr, "usage: homeharbor-verity hook|latehook\n");
+        fprintf(stderr, "usage: @ARCH_AB_PACKAGE_PREFIX@-verity hook|latehook\n");
         return 2;
     }
     if (strcmp(argv[1], "hook") == 0) {
