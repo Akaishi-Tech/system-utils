@@ -22,48 +22,6 @@ public static partial class SelinuxRuntimeReadiness
 
     internal sealed record DirectoryMetadata(int Mode, uint Uid, uint Gid);
 
-    internal static IReadOnlyList<RequiredDirectory> SystemDirectories { get; } =
-    [
-        new("/var/lib/homeharbor", "0750", "root", "homeharbor"),
-        new("/var/lib/homeharbor/ota", "0750", "root", "homeharbor"),
-        new("/var/lib/homeharbor/api", "0700", "homeharbor", "homeharbor"),
-        new("/var/lib/homeharbor/setup", "0750", "root", "homeharbor"),
-        new("/var/lib/homeharbor/bootloop", "0750", "root", "root"),
-        new("/var/lib/homeharbor/secrets", "0700", "root", "root"),
-        new("/var/lib/homeharbor/samba", "0750", "root", "root"),
-        new("/var/lib/homeharbor/samba/private", "0750", "root", "root"),
-        new("/var/lib/homeharbor/samba/state", "0750", "root", "root"),
-        new("/var/lib/homeharbor/samba/cache", "0750", "root", "root"),
-        new("/var/lib/homeharbor/samba/lock", "0750", "root", "root"),
-        new("/var/lib/homeharbor-containers", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.config", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.config/containers", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.config/containers/systemd", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.config/containers/runtime", "0700", "homeharbor-containers", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.local", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.local/share", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.local/share/containers", "0750", "homeharbor-containers", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.cache", "0750", "root", "homeharbor-containers"),
-        new("/var/lib/homeharbor-containers/.cache/containers", "0750", "homeharbor-containers", "homeharbor-containers"),
-        new("/var/lib/caddy", "0750", "caddy", "caddy"),
-        new("/var/lib/homeharbor-caddy", "0750", "root", "caddy"),
-        new("/var/log/audit", "0700", "root", "root"),
-        new("/var/lib/NetworkManager", "0755", "root", "root"),
-        new("/var/lib/containers", "0755", "root", "root"),
-        new("/run/homeharbor", "0750", "homeharbor", "homeharbor"),
-        new("/run/homeharbor-api", "2750", "homeharbor", "homeharbor-api"),
-        new("/run/homeharbor-smb-credentials", "0700", "homeharbor", "homeharbor")
-    ];
-
-    internal static IReadOnlyList<RequiredDirectory> RecoveryDirectories { get; } =
-    [
-        new("/var/lib/homeharbor", "0711", "root", "root"),
-        new("/var/lib/homeharbor/recovery", "0750", "recovery", "recovery"),
-        new("/var/log/audit", "0700", "root", "root"),
-        new("/run/homeharbor-recovery", "0755", "recovery", "recovery"),
-        new("/homeharbor-data", "0750", "root", "root")
-    ];
-
     public static void RequireEnforcingDefault()
         => RequireEnforcing(EnforcePath);
 
@@ -76,13 +34,7 @@ public static partial class SelinuxRuntimeReadiness
         RequireEnforcing(UnderRoot(fullRoot, EnforcePath));
         var identities = IdentityMaps.Load(fullRoot);
 
-        IReadOnlyList<RequiredDirectory> requirements =
-            File.Exists(UnderRoot(fullRoot, "/usr/lib/homeharbor/api/HomeHarbor.Api"))
-                ? SystemDirectories
-                : File.Exists(UnderRoot(fullRoot, "/usr/lib/homeharbor/recovery/HomeHarbor.Recovery"))
-                    ? RecoveryDirectories
-                    : throw new InvalidOperationException(
-                        "could not identify the HomeHarbor system or recovery SELinux readiness profile");
+        var requirements = SelinuxRuntimeConfiguration.Load(fullRoot).RequiredDirectories;
 
         foreach (var requirement in requirements)
         {
@@ -113,7 +65,7 @@ public static partial class SelinuxRuntimeReadiness
         var info = new DirectoryInfo(path);
         if (!info.Exists || info.LinkTarget is not null)
         {
-            throw new InvalidOperationException("required HomeHarbor runtime directory is missing or symbolic: " + path);
+            throw new InvalidOperationException("required consumer runtime directory is missing or symbolic: " + path);
         }
 
         var expected = Convert.ToInt32(expectedMode, 8);
@@ -121,13 +73,13 @@ public static partial class SelinuxRuntimeReadiness
         if (actual.Mode != expected)
         {
             throw new InvalidOperationException(
-                $"required HomeHarbor runtime directory {path} has mode {Convert.ToString(actual.Mode, 8)}, expected {expectedMode}");
+                $"required consumer runtime directory {path} has mode {Convert.ToString(actual.Mode, 8)}, expected {expectedMode}");
         }
 
         if (actual.Uid != expectedUid || actual.Gid != expectedGid)
         {
             throw new InvalidOperationException(
-                $"required HomeHarbor runtime directory {path} has ownership {actual.Uid}:{actual.Gid}, expected {expectedUid}:{expectedGid}");
+                $"required consumer runtime directory {path} has ownership {actual.Uid}:{actual.Gid}, expected {expectedUid}:{expectedGid}");
         }
 
         if (verifySelinuxContext)
@@ -149,13 +101,13 @@ public static partial class SelinuxRuntimeReadiness
                     buffer) != 0)
             {
                 throw new InvalidOperationException(
-                    $"could not inspect required HomeHarbor runtime directory {path}: errno {Marshal.GetLastPInvokeError()}");
+                    $"could not inspect required consumer runtime directory {path}: errno {Marshal.GetLastPInvokeError()}");
             }
 
             var mode = unchecked((ushort)Marshal.ReadInt16(buffer, StatxModeOffset));
             if ((mode & FileTypeMask) != DirectoryFileType)
             {
-                throw new InvalidOperationException("required HomeHarbor runtime path is not a directory: " + path);
+                throw new InvalidOperationException("required consumer runtime path is not a directory: " + path);
             }
 
             return new DirectoryMetadata(
@@ -181,7 +133,7 @@ public static partial class SelinuxRuntimeReadiness
         if (!string.Equals(actual, expected, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"required HomeHarbor runtime directory {path} has SELinux context {actual}, expected {expected}");
+                $"required consumer runtime directory {path} has SELinux context {actual}, expected {expected}");
         }
     }
 
@@ -264,7 +216,7 @@ public static partial class SelinuxRuntimeReadiness
         private static uint Require(IReadOnlyDictionary<string, uint> identities, string name, string label)
             => identities.TryGetValue(name, out var id)
                 ? id
-                : throw new InvalidOperationException($"required HomeHarbor {label} identity is missing: {name}");
+                : throw new InvalidOperationException($"required consumer {label} identity is missing: {name}");
     }
 
     private static partial class NativeMethods

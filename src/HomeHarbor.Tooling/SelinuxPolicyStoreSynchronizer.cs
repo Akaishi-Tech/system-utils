@@ -13,9 +13,9 @@ internal sealed record SelinuxPolicyStoreSynchronizationCoreResult(
 
 public static class SelinuxPolicyStoreSynchronizer
 {
-    public const string PolicyType = "refpolicy-arch";
-    public const string ImmutableSeedPath = "/usr/lib/homeharbor/selinux-store/refpolicy-arch";
-    public const string RuntimeStorePath = "/var/lib/selinux/refpolicy-arch";
+    public static string PolicyType => SelinuxRuntimeConfiguration.Load().PolicyType;
+    public static string ImmutableSeedPath => SelinuxRuntimeConfiguration.Load().ImmutableSeedPath;
+    public static string RuntimeStorePath => "/var/lib/selinux/" + PolicyType;
     public const string DigestFileName = ".homeharbor-store-sha256";
 
     private const string NewSuffix = ".homeharbor-new";
@@ -36,9 +36,23 @@ public static class SelinuxPolicyStoreSynchronizer
 
     internal static string PrepareImmutableSeed(string rootfs)
     {
+        var configuration = SelinuxRuntimeConfiguration.Load(rootfs);
+        return PrepareImmutableSeed(rootfs, configuration.PolicyType, configuration.ImmutableSeedPath);
+    }
+
+    internal static string PrepareImmutableSeed(string rootfs, string policyType, string immutableStorePath)
+    {
+        SelinuxRuntimeConfiguration.RequirePolicyType(policyType);
+        SelinuxRuntimeConfiguration.RequireAbsolutePath(immutableStorePath, "SELinux immutable store path");
+        if (!immutableStorePath.StartsWith("/usr/", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("SELinux immutable store must be below /usr");
+        }
         var root = Path.GetFullPath(rootfs);
-        var source = UnderRoot(root, RuntimeStorePath);
-        var destination = UnderRoot(root, ImmutableSeedPath);
+        var source = RootPathGuard.RequireChildPath(
+            UnderRoot(root, "/var/lib/selinux/" + policyType), root, "SELinux module store");
+        var destination = RootPathGuard.RequireChildPath(
+            UnderRoot(root, immutableStorePath), root, "SELinux immutable store");
         if (!Directory.Exists(source) || !Directory.EnumerateFileSystemEntries(source).Any())
         {
             throw new InvalidOperationException("SELinux policy module store is unavailable before image sealing: " + source);

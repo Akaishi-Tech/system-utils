@@ -15,32 +15,19 @@ public sealed record SelinuxPolicyEpoch(
 
 public static partial class SelinuxRelabelCoordinator
 {
-    public const string ContextsPath = "/etc/selinux/refpolicy-arch/contexts/files";
-    public const string PolicyPath = "/etc/selinux/refpolicy-arch/policy";
+    public static string ContextsPath => "/etc/selinux/" + SelinuxPolicyStoreSynchronizer.PolicyType + "/contexts/files";
+    public static string PolicyPath => "/etc/selinux/" + SelinuxPolicyStoreSynchronizer.PolicyType + "/policy";
     public const string EpochPath = "/var/lib/selinux/.homeharbor-relabel-epoch";
     public const string PersistentMarkerPath = "/var/lib/selinux/.homeharbor-relabel-var";
     public const string PersistentRootPath = "/var";
-    public const string DataRootPath = "/homeharbor-data";
-    public const string DataMarkerPath = "/homeharbor-data/.homeharbor-relabel";
+    public static string DataRootPath => SelinuxRuntimeConfiguration.Load().DataRootPath;
+    public static string DataMarkerPath => DataRootPath + "/.homeharbor-relabel";
     public const string LockPath = "/var/lib/selinux/.homeharbor-relabel.lock";
 
     private const int EpochSchemaVersion = 1;
     private const string PersistentScope = "persistent";
     private const string DataScope = "data";
     private const int MarkerMaximumBytes = 4096;
-
-    private static readonly string[] DataManagedPaths =
-    [
-        DataRootPath,
-        DataRootPath + "/apps",
-        DataRootPath + "/families",
-        DataRootPath + "/system-apps",
-        DataRootPath + "/system-apps/active",
-        DataRootPath + "/system-apps/staged",
-        DataRootPath + "/system-apps/versions",
-        DataRootPath + "/postgresql",
-        DataRootPath + "/postgresql/data"
-    ];
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ProcessLocks =
         new(StringComparer.Ordinal);
@@ -56,39 +43,30 @@ public static partial class SelinuxRelabelCoordinator
         string DataMarker,
         string DataRoot,
         string Lock,
-        string MountInfo = "/proc/self/mountinfo");
+        string MountInfo = "/proc/self/mountinfo",
+        IReadOnlyList<string>? DataManagedPaths = null);
 
     internal sealed record ManagedPath(string Path, bool Required);
 
-    internal static IReadOnlyList<ManagedPath> SystemManagedPaths { get; } =
-        SelinuxRuntimeReadiness.SystemDirectories
-            .Select(requirement => new ManagedPath(requirement.Path, Required: true))
-            .Concat(
-            [
-                new ManagedPath("/var/lib/homeharbor/storage", Required: false),
-                new ManagedPath("/var/lib/homeharbor/ota/channel", Required: false),
-                new ManagedPath("/var/lib/homeharbor/ota/kernel-channel", Required: false),
-                new ManagedPath("/var/lib/systemd/linger", Required: false),
-                new ManagedPath("/var/lib/systemd/linger/homeharbor-containers", Required: false)
-            ])
-            .ToArray();
-
-    internal static IReadOnlyList<ManagedPath> RecoveryManagedPaths { get; } =
-        SelinuxRuntimeReadiness.RecoveryDirectories
-            .Select(requirement => new ManagedPath(requirement.Path, Required: true))
-            .ToArray();
-
-    internal static Paths DefaultPaths { get; } = new(
-        SelinuxPolicyStoreSynchronizer.ImmutableSeedPath,
-        SelinuxPolicyStoreSynchronizer.RuntimeStorePath,
-        ContextsPath,
-        PolicyPath,
-        EpochPath,
-        PersistentMarkerPath,
-        PersistentRootPath,
-        DataMarkerPath,
-        DataRootPath,
-        LockPath);
+    internal static Paths DefaultPaths
+    {
+        get
+        {
+            var configuration = SelinuxRuntimeConfiguration.Load();
+            return new(
+                configuration.ImmutableSeedPath,
+                "/var/lib/selinux/" + configuration.PolicyType,
+                "/etc/selinux/" + configuration.PolicyType + "/contexts/files",
+                "/etc/selinux/" + configuration.PolicyType + "/policy",
+                EpochPath,
+                PersistentMarkerPath,
+                PersistentRootPath,
+                configuration.DataRootPath + "/.homeharbor-relabel",
+                configuration.DataRootPath,
+                LockPath,
+                DataManagedPaths: configuration.DataManagedPaths ?? [configuration.DataRootPath]);
+        }
+    }
 
     public static Task<bool> RelabelPersistentDefaultAsync(
         ICommandRunner runner,
@@ -209,11 +187,11 @@ public static partial class SelinuxRelabelCoordinator
         ArgumentNullException.ThrowIfNull(runner);
         await using var relabelLock = await AcquireLockAsync(paths.Lock, cancellationToken);
         var epoch = RequireCurrentEpochUnlocked(paths);
-        RequireRealDirectory(paths.DataRoot, "HomeHarbor data root");
+        RequireRealDirectory(paths.DataRoot, "consumer data root");
         if (requireMountPoint && !IsMountPoint(paths.MountInfo, paths.DataRoot))
         {
             throw new InvalidOperationException(
-                "HomeHarbor data relabel requires a mounted data filesystem: " + paths.DataRoot);
+                "consumer data relabel requires a mounted data filesystem: " + paths.DataRoot);
         }
 
         var markerCurrent = MarkerMatches(TryReadMarker(paths.DataMarker), DataScope, epoch);
@@ -226,13 +204,9 @@ public static partial class SelinuxRelabelCoordinator
                 .EnsureSuccess("failed to relabel data SELinux paths");
         }
 
-        var defaultDataRoot = Path.GetFullPath(DataRootPath);
         var actualDataRoot = Path.GetFullPath(paths.DataRoot);
-        var managedDataPaths = DataManagedPaths.Select(path =>
-        {
-            var relative = Path.GetRelativePath(defaultDataRoot, Path.GetFullPath(path));
-            return relative == "." ? actualDataRoot : Path.Combine(actualDataRoot, relative);
-        }).Concat(markerCurrent ? [Path.GetFullPath(paths.DataMarker)] : []);
+        var managedDataPaths = (paths.DataManagedPaths ?? [actualDataRoot])
+            .Concat(markerCurrent ? [Path.GetFullPath(paths.DataMarker)] : []);
         await RelabelExistingPathsUnlockedAsync(
             runner,
             managedDataPaths,
@@ -407,18 +381,11 @@ public static partial class SelinuxRelabelCoordinator
 
     private static IReadOnlyList<ManagedPath> DefaultManagedPaths()
     {
-        if (File.Exists("/usr/lib/homeharbor/api/HomeHarbor.Api"))
-        {
-            return SystemManagedPaths;
-        }
-
-        if (File.Exists("/usr/lib/homeharbor/recovery/HomeHarbor.Recovery"))
-        {
-            return RecoveryManagedPaths;
-        }
-
-        throw new InvalidOperationException(
-            "could not identify the HomeHarbor system or recovery SELinux relabel profile");
+        var configuration = SelinuxRuntimeConfiguration.Load();
+        return configuration.RequiredDirectories
+            .Select(directory => new ManagedPath(directory.Path, Required: true))
+            .Concat((configuration.ManagedPaths ?? []).Select(path => new ManagedPath(path.Path, path.Required)))
+            .ToArray();
     }
 
     private static async Task RelabelExistingPathsUnlockedAsync(
